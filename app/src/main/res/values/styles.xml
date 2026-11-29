@@ -1,6 +1,8 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <!-- Base application theme with Material 3 DayNight -->
-    <style name="Theme.PhoneStick" parent="Theme.Material3.DayNight.NoActionBar">
+    <!-- Base application theme with Material 3 DayNight.
+         令牌放在 .Base 里：values-night 只能整份替换同名 style，不能与之合并，
+         所以夜景必须继承同一个 .Base，否则夜间模式会丢掉全部品牌色/对话框样式。 -->
+    <style name="Theme.PhoneStick.Base" parent="Theme.Material3.DayNight.NoActionBar">
         <!-- Primary brand colors -->
         <item name="colorPrimary">@color/md_theme_primary</item>
         <item name="colorOnPrimary">@color/md_theme_onPrimary</item>
@@ -26,6 +28,9 @@
         <item name="materialAlertDialogTheme">@style/ThemeOverlay.PhoneStick.MaterialAlertDialog</item>
         <item name="materialCardViewStyle">@style/Widget.PhoneStick.CardView</item>
     </style>
+
+    <!-- 浅色模式：只覆盖与 .Base 不同的项；夜间版本见 values-night/styles.xml -->
+    <style name="Theme.PhoneStick" parent="Theme.PhoneStick.Base" />
 
     <!-- Material 3 Expressive Card Style with 24dp rounded corners -->
     <style name="Widget.PhoneStick.CardView" parent="Widget.Material3.CardView.Elevated">

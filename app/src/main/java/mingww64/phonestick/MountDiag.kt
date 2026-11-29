@@ -15,7 +15,12 @@ import java.util.Locale
  */
 object MountDiag {
 
-    fun write(tag: String, extra: String = "") {
+    /**
+     * @param probeSepolicy 是否允许做「临时把 magisk/ksu 域改成 permissive」的自检。
+     *   该操作改的是内核里的活动策略、要到重启才复原，所以默认关闭，只在排查时
+     *   通过偏好项 diag_sepolicy_probe=true 显式开启。
+     */
+    fun write(tag: String, extra: String = "", probeSepolicy: Boolean = false) {
         try {
             val ts = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
             val body = buildString {
@@ -39,21 +44,25 @@ object MountDiag {
                         "echo \"UDC=\$(cat \${g}UDC 2>/dev/null)\"; done"
                 ).exec().out.joinToString("\n"))
                 appendLine()
-                appendLine("-- 自检：SELinux 宽容注入前后各试一次链接 --")
+                appendLine("-- 自检：配置链接可行性（SELinux 注入仅显式开启时执行）--")
                 val src = "/config/usb_gadget/g1/functions/mass_storage.0"
                 val dst = "/config/usb_gadget/g1/configs/b.1/ms_diag"
                 appendLine("尝试1（现状）: " + Shell.cmd(
                     "ln -sf $src $dst 2>&1; echo rc=\$?; rm -f $dst 2>/dev/null"
                 ).exec().out.joinToString(" | "))
-                val policyTool = when {
-                    Shell.cmd("which ksud 2>/dev/null || [ -x /data/adb/ksud ]").exec().isSuccess ->
-                        "/data/adb/ksud sepolicy patch \"permissive ksu\""
-                    else -> "magiskpolicy --live \"permissive magisk\" 2>&1"
+                if (probeSepolicy) {
+                    val policyTool = when {
+                        Shell.cmd("which ksud 2>/dev/null || [ -x /data/adb/ksud ]").exec().isSuccess ->
+                            "/data/adb/ksud sepolicy patch \"permissive ksu\""
+                        else -> "magiskpolicy --live \"permissive magisk\" 2>&1"
+                    }
+                    appendLine("策略注入: $policyTool → " + Shell.cmd(policyTool).exec().out.joinToString(" | "))
+                    appendLine("尝试2（宽容后）: " + Shell.cmd(
+                        "ln -sf $src $dst 2>&1; echo rc=\$?; rm -f $dst 2>/dev/null"
+                    ).exec().out.joinToString(" | "))
+                } else {
+                    appendLine("策略注入: 已跳过（偏好项 diag_sepolicy_probe 未开启）")
                 }
-                appendLine("策略注入: $policyTool → " + Shell.cmd(policyTool).exec().out.joinToString(" | "))
-                appendLine("尝试2（宽容后）: " + Shell.cmd(
-                    "ln -sf $src $dst 2>&1; echo rc=\$?; rm -f $dst 2>/dev/null"
-                ).exec().out.joinToString(" | "))
                 appendLine()
                 if (extra.isNotEmpty()) {
                     appendLine("-- 失败上下文 --")

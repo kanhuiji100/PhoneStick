@@ -116,6 +116,9 @@ object UsbGadgetController {
         val configFs = getConfigFsPath()
         // 探测失败时按最常见的 /config 兜底（与 tryConfigfsDirectMount 同规则）
         val cfgRoot = configFs.ifEmpty { "/config" }
+        // 诊断里的 SELinux 注入会改活动策略直到重启，默认关闭（排查时置 diag_sepolicy_probe=true）
+        val diagProbe = context.getSharedPreferences("phonestick", Context.MODE_PRIVATE)
+            .getBoolean("diag_sepolicy_probe", false)
         Log.d(TAG, "Mount: configFs=$configFs")
 
         // 尽早建好自建 gadget 树（ps0）并链接 function——必须在任何
@@ -204,8 +207,8 @@ object UsbGadgetController {
                 if (ownLun != null && pollGadgetActive(ownLun)) {
                     return Pair(true, "挂载成功（ConfigFS 直接管线，$ownLun）")
                 }
-                Shell.cmd("setprop sys.usb.config adb").exec()
-                MountDiag.write("lun-stale", "HAL 未生效的 LUN 状态下，configfs-direct 回退失败")
+                restoreOriginalUsbConfig(context)
+                MountDiag.write("lun-stale", "HAL 未生效的 LUN 状态下，configfs-direct 回退失败", diagProbe)
                 Log.w(TAG, "configfs-direct mount also failed")
                 return Pair(false, "挂载失败：镜像已写入 LUN，但 gadget 未生效（UDC 未绑定或配置未链接），\nconfigfs 直接管线也未成功。\n可尝试插拔数据线后重试。")
             }
@@ -218,9 +221,9 @@ object UsbGadgetController {
         if (ownLun != null && pollGadgetActive(ownLun)) {
             return Pair(true, "挂载成功（ConfigFS 直接管线，$ownLun）")
         }
-        Shell.cmd("setprop sys.usb.config adb").exec()
+        restoreOriginalUsbConfig(context)
         Log.w(TAG, "configfs-direct mount failed (no HAL-created LUN)")
-        MountDiag.write("no-lun", "setprop 后无 LUN 出现，configfs-direct 回退失败（无开发者选项场景主路径）")
+        MountDiag.write("no-lun", "setprop 后无 LUN 出现，configfs-direct 回退失败（无开发者选项场景主路径）", diagProbe)
         return Pair(false, "挂载失败：内核没有创建 mass_storage LUN，configfs 直接管线也未成功。\n" +
             "设备可能不支持 USB 大容量存储 gadget（内核缺 f_mass_storage / CONFIG_USB_F_MASS_STORAGE）。")
     }
@@ -270,7 +273,6 @@ object UsbGadgetController {
     ): String? {
         val root = configFs.ifEmpty { "/config" }
         val base = "$root/usb_gadget/ps0"
-        val g1 = "$root/usb_gadget/g1"
         val udcDev = getUdcName()
         if (udcDev.isEmpty()) return null
         // 完全自愈：ROM 的 USB 状态机在配置回退/模式切换时会清掉外来 gadget
@@ -278,7 +280,9 @@ object UsbGadgetController {
         // （vendor 伪 fs 拒绝绝对路径 symlink）+ 零 setprop（不触发 init/HAL
         // 状态机——这是此前失败的根源，DdogezD/phonestick 同款时序）。
         val res = Shell.cmd(
-            "mkdir -p functions/mass_storage.0/lun.0 configs/b.1 2>/dev/null || true",
+            // 必须先按绝对路径建树：此刻 cwd 是上一次 Shell.cmd 留下的（通常 /），
+            // 相对路径的 mkdir 会落到 shell 的 cwd，ROM 清掉 ps0 后这里就再也建不回来
+            "mkdir -p $base/functions/mass_storage.0/lun.0 $base/configs/b.1 2>/dev/null || true",
             "cd $base 2>/dev/null || exit 1",
             "[ -f idVendor ] || { echo 0x18d1 > idVendor 2>/dev/null || true; echo 0x4ee7 > idProduct 2>/dev/null || true; }",
             "echo '$escapedPath' > functions/mass_storage.0/lun.0/file 2>/dev/null || true",

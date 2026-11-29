@@ -4,7 +4,7 @@
          背景引用的也是它，状态栏和界面由同一变量决定，不会错位。
          forceDarkAllowed=false 关掉 ROM 强制深色（MIUI/ColorOS），
          避免它把已经正确的深色再反转一遍、产生色差。 -->
-    <style name="Theme.PhoneStick" parent="Theme.Material3.DayNight.NoActionBar">
+    <style name="Theme.PhoneStick" parent="Theme.PhoneStick.Base">
         <item name="android:statusBarColor">@color/md_theme_surface</item>
         <item name="android:navigationBarColor">@color/md_theme_surface</item>
         <item name="android:colorBackground">@color/md_theme_surface</item>
