@@ -97,7 +97,9 @@ object ImageStore {
             builder.add("if [ -e \"\$P\" ]; then EX=1; fi")
             builder.add("if [ -f \"\$P\" ]; then ISF=1; fi")
             builder.add("if [ \"\$EX\" = \"1\" ]; then SZ=\$(stat -c %s \"\$P\" 2>/dev/null); BL=\$(stat -c %b \"\$P\" 2>/dev/null); fi")
-            builder.add("echo \"$e|\$EX|\$ISF|\${SZ:-0}|\${BL:-0}\"")
+            // 路径必须走单引号字面量：之前放在双引号里，文件名含 $(...) / 反引号时
+            // 会被 root shell 求值，等于任意命令执行。
+            builder.add("printf '%s|%s|%s|%s|%s\\n' '$e' \"\$EX\" \"\$ISF\" \"\${SZ:-0}\" \"\${BL:-0}\"")
         }
 
         val result = try {

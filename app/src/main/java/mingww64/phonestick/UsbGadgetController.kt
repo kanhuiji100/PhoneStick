@@ -189,7 +189,9 @@ object UsbGadgetController {
                 "echo 1 > '$foundLun/nofua' 2>/dev/null || true",
                 "echo '$escapedPath' > '$foundLun/file'",
                 "CHECK=\$(cat '$foundLun/file' 2>/dev/null)",
-                "if [ -n \"\$CHECK\" ]; then echo 'S1_SUCCESS'; else echo 'S1_FAILED'; fi"
+                // 必须和目标路径比对：LUN 里残留的是上一个镜像时，写新路径可能失败
+                // 而 cat 仍非空，只判"非空"会把旧镜像报成挂载成功。
+                "if [ \"\$CHECK\" = '$escapedPath' ]; then echo 'S1_SUCCESS'; else echo 'S1_FAILED'; fi"
             ).exec()
             if (writeRes.out.contains("S1_SUCCESS")) {
                 // LUN 拿到文件 ≠ 主机能看到盘：HAL 还要把 function 链进
@@ -213,6 +215,8 @@ object UsbGadgetController {
                 return Pair(false, "挂载失败：镜像已写入 LUN，但 gadget 未生效（UDC 未绑定或配置未链接），\nconfigfs 直接管线也未成功。\n可尝试插拔数据线后重试。")
             }
             Log.w(TAG, "LUN found but write failed: ${writeRes.err}")
+            // 此时 sys.usb.config 已被改成 mass_storage,*，不恢复的话 adb/MTP 可能都不可用
+            restoreOriginalUsbConfig(context)
             return Pair(false, "挂载失败：LUN 已出现，但内核拒绝了该镜像路径。\n${writeRes.err.joinToString("\n")}")
         }
 
@@ -294,7 +298,7 @@ object UsbGadgetController {
             "[ -e configs/b.1/mass_storage.0 ] || ln -s functions/mass_storage.0 configs/b.1/mass_storage.0 2>/dev/null || true",
             "echo '$udcDev' > UDC 2>/dev/null || true",
             "sleep 1",
-            "if [ -n \"\$(cat UDC 2>/dev/null)\" ] && [ -e configs/b.1/mass_storage.0 ]; then echo 'STATUS=OK'; else echo 'STATUS=FAIL'; fi",
+            "if [ -n \"\$(cat UDC 2>/dev/null)\" ] && [ -e configs/b.1/mass_storage.0 ] && [ \"\$(cat functions/mass_storage.0/lun.0/file 2>/dev/null)\" = '$escapedPath' ]; then echo 'STATUS=OK'; else echo 'STATUS=FAIL'; fi",
             // libsu 持久 shell 跨 cmd 调用共享 cwd，上面 cd 进了 base，收尾退回根目录
             "cd /"
         ).exec()
@@ -371,8 +375,9 @@ object UsbGadgetController {
                 add("echo '$udcName' > $cfgRoot/usb_gadget/g1/UDC 2>/dev/null || true")
             }
             // Clear file from all known LUN paths using glob（含自建 ps0）
+            add("CLEAR_OK=1")
             add("for lun in $cfgRoot/usb_gadget/*/functions/mass_storage.*/lun.*; do")
-            add("  [ -f \"\$lun/file\" ] && echo '' > \"\$lun/file\" 2>/dev/null || true")
+            add("  if [ -f \"\$lun/file\" ]; then echo '' > \"\$lun/file\" 2>/dev/null || CLEAR_OK=0; fi")
             add("done")
             // 自建 ps0 gadget：解绑（树保留，下次挂载复用；g1 由 setprop 恢复）
             add("echo '' > $cfgRoot/usb_gadget/ps0/UDC 2>/dev/null || true")
@@ -389,7 +394,7 @@ object UsbGadgetController {
             add("    fi")
             add("  done")
             add("done")
-            add("echo 'UNMOUNT_SUCCESS'")
+            add("if [ \"\$CLEAR_OK\" = \"1\" ]; then echo 'UNMOUNT_SUCCESS'; else echo 'UNMOUNT_PARTIAL'; fi")
         }.toTypedArray()
 
         val result = Shell.cmd(*unmountScript).exec()
@@ -401,8 +406,11 @@ object UsbGadgetController {
             Shell.cmd("setprop sys.usb.config $restoredConfig").exec()
         }
 
-        return if (result.isSuccess) {
+        val cleared = result.out.any { it.trim() == "UNMOUNT_SUCCESS" }
+        return if (result.isSuccess && cleared) {
             Pair(true, "已卸载")
+        } else if (result.isSuccess) {
+            Pair(false, "卸载未完全生效：内核拒绝清空 LUN（主机可能仍占用该盘，拔线后重试）")
         } else {
             val errText = result.err.joinToString("\n").ifEmpty { result.out.joinToString("\n").ifEmpty { "退出码 ${result.code}" } }
             Pair(false, "卸载失败（退出码 ${result.code}）：$errText")
