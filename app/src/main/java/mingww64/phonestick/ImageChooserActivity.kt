@@ -884,6 +884,9 @@ class ImageChooserActivity : AppCompatActivity() {
         var progressSnackbar: Snackbar? = null
 
         lifecycleScope.launch(Dispatchers.IO) {
+            // 格式化会就地重写 MBR/分区头，镜像若正被 LUN 挂给主机会两端并发写同一文件，
+            // 主机侧文件系统直接损坏。删除、释放空间都有这道前置检查，格式化不能漏。
+            val mountStatus = UsbGadgetController.getMountStatus()
             for ((index, file) in selectedFiles.withIndex()) {
                 withContext(Dispatchers.Main) {
                     progressSnackbar?.dismiss()
@@ -893,6 +896,16 @@ class ImageChooserActivity : AppCompatActivity() {
                         Snackbar.LENGTH_INDEFINITE
                     )
                     progressSnackbar?.show()
+                }
+
+                val raw = ImageStore.toRawPath(file.absolutePath)
+                val mounted = mountStatus.isMounted && (
+                    ImageStore.toRawPath(mountStatus.currentFile) == raw ||
+                        (currentlySelectedPath.isNotEmpty() && ImageStore.toRawPath(currentlySelectedPath) == raw)
+                    )
+                if (mounted) {
+                    errors.add("${file.name}: ${getString(R.string.image_format_unmount_first)}")
+                    continue
                 }
 
                 val (success, message) = suspendFormatImage(file, format)

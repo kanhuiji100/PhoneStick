@@ -32,6 +32,7 @@
     <string name="image_reclaim_space">释放未使用空间</string>
     <string name="image_reclaim_running">正在整理镜像…</string>
     <string name="image_reclaim_unmount_first">请先卸载 U 盘再整理镜像</string>
+    <string name="image_format_unmount_first">镜像正挂载给电脑，请先卸载 U 盘再格式化</string>
     <string name="image_reclaim_none">该镜像没有可释放的空间</string>
     <string name="image_reclaim_done">已释放 %1$s，现占用 %2$s</string>
     <string name="image_reclaim_failed">整理失败：%1$s</string>

@@ -66,11 +66,24 @@ interface ImageFs : Closeable {
             return if (d == "/") "/$name" else "$d/$name"
         }
 
-        /** 规范化：去掉多余斜杠，保证以 "/" 开头；"/" 表示根 */
+        /**
+         * 规范化：去掉多余斜杠，保证以 "/" 开头；"/" 表示根。
+         *
+         * ".." 必须在这里消掉：返回值会被 child()/abs() 直接拼成磁盘路径，
+         * 而 name 可能来自 SAF 的 DISPLAY_NAME（任何 DocumentsProvider 都能给），
+         * 留着 ".." 就等于允许越出挂载点、以 root 覆写镜像外的任意文件。
+         */
         fun normalize(path: String): String {
-            val parts = path.split('/').filter { it.isNotEmpty() && it != "." }
-            if (parts.isEmpty()) return "/"
-            return "/" + parts.joinToString("/")
+            val stack = ArrayList<String>()
+            for (seg in path.split('/')) {
+                when {
+                    seg.isEmpty() || seg == "." -> {}
+                    seg == ".." -> if (stack.isNotEmpty()) stack.removeAt(stack.size - 1)
+                    else -> stack.add(seg)
+                }
+            }
+            if (stack.isEmpty()) return "/"
+            return "/" + stack.joinToString("/")
         }
 
         /** 上一级目录；根目录的上一级仍是根 */

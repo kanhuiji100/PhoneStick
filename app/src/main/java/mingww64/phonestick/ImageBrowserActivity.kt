@@ -219,7 +219,11 @@ class ImageBrowserActivity : AppCompatActivity() {
     private fun mountInBackground() {
         setLoading(true)
         lifecycleScope.launch(Dispatchers.IO) {
-            val result = ImageFsMount.open(imagePath)
+            // open() 内部有大量 su/loop/mount 操作，异常直接冲出协程会变成崩溃，
+            // 用户拿不到本应显示的 showFatal 文案。
+            val result = runCatching { ImageFsMount.open(imagePath) }.getOrElse {
+                ImageFsMount.OpenResult.Err("打开镜像失败：${it.message ?: it.javaClass.simpleName}")
+            }
             when (result) {
                 is ImageFsMount.OpenResult.Ok -> {
                     val st = runCatching { result.fs.stats() }.getOrNull()

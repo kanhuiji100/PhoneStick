@@ -307,6 +307,11 @@ class MountedImageFs(
         ensureWritable()
         val dest = ImageFs.child(relDir, name)
         val path = abs(dest)
+        // SuFileOutputStream.open(path, false) 是「创建或截断」：镜像里已有同名文件时
+        // 旧内容会在没有任何提示的情况下被覆盖，中途失败还只留半截。宁可拒绝。
+        if (Shell.cmd("[ -e '${esc(path)}' ] && echo EXISTS").exec().out.contains("EXISTS")) {
+            throw IOException("同名文件已存在：$name")
+        }
         try {
             SuFileOutputStream.open(path, false).use { out ->
                 input.copyTo(out, 128 * 1024)

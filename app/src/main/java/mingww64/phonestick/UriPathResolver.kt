@@ -46,7 +46,7 @@ object UriPathResolver {
 
             // ExternalStorageProvider
             if ("com.android.externalstorage.documents" == uri.authority) {
-                val split = docId.split(":")
+                val split = docId.split(":", limit = 2)
                 if (split.size >= 2) {
                     val type = split[0]
                     val relativePath = split[1]
@@ -88,7 +88,7 @@ object UriPathResolver {
             }
             // MediaProvider
             else if ("com.android.providers.media.documents" == uri.authority) {
-                val split = docId.split(":")
+                val split = docId.split(":", limit = 2)
                 if (split.size >= 2) {
                     val type = split[0]
                     val id = split[1]

@@ -56,6 +56,15 @@ object ImageCreator {
             "$fileName.img"
         }
 
+        // 名字随后会进 root shell 的 rm -f / truncate，先挡掉路径分隔符与 ".."，
+        // 否则 "../x" 能把创建/截断引到目标目录之外。
+        if (cleanName.isBlank() || cleanName == "." || cleanName == ".." ||
+            cleanName.any { it == '/' || it == '\\' || it.isISOControl() }
+        ) {
+            onComplete(false, "镜像名称非法：$fileName", null)
+            return
+        }
+
         // 用 shell 建目录：/data/media/0/PhoneStick 属主是 media_rw，
         // app 的 File.mkdirs() 无法在其中创建目录
         val dirPath = targetDirectory.absolutePath
