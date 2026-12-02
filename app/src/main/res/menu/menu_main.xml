@@ -4,6 +4,14 @@
     <item android:title="@string/browse_files"
         android:id="@+id/menu_browse_files" />
 
+    <item android:id="@+id/menu_cdr_erase"
+        android:title="@string/cdr_erase"
+        android:visible="false" />
+
+    <item android:id="@+id/menu_cdr_reclaim"
+        android:title="@string/cdr_reclaim"
+        android:visible="false" />
+
     <item android:title="@string/licenses"
         android:id="@+id/menu_licenses" />
 </menu>

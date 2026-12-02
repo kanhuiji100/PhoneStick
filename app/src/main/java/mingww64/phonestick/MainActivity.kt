@@ -13,6 +13,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import mingww64.phonestick.databinding.ActivityMainBinding
@@ -22,7 +23,12 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
     private var selectedImagePath: String = ""
-    private var isCurrentlyMounted: Boolean = false
+    private var isCurrentlyMounted = false
+    private var opticalMountedPath: String? = null
+    private var opticalStatusError: String? = null
+    private var opticalNeedsRecovery = false
+    private var isLoading = false
+    private var latestStatusRequest = 0
 
     /** 缓存的大小，来自 root shell 的 stat，避免 UI 线程做 IO */
     private var selectedSizeBytes: Long = 0L
@@ -44,13 +50,18 @@ class MainActivity : AppCompatActivity() {
                 selectedSizeBytes = 0L
                 selectedUsedBytes = 0L
                 saveSelectedImagePath(path)
+                updateUi()
                 refreshStatus()
 
                 if (autoMount) {
                     mountSelectedImage()
                 }
             } else {
-                Snackbar.make(binding.root, R.string.file_picker_nofile, Snackbar.LENGTH_SHORT).show()
+                selectedImagePath = ""
+                selectedSizeBytes = 0L
+                selectedUsedBytes = 0L
+                saveSelectedImagePath("")
+                refreshStatus()
             }
         }
     }
@@ -65,6 +76,7 @@ class MainActivity : AppCompatActivity() {
             .getString("last_image_path", "") ?: ""
 
         setupListeners()
+        updateUi()
     }
 
     override fun onResume() {
@@ -86,6 +98,15 @@ class MainActivity : AppCompatActivity() {
                 }
                 R.id.menu_browse_files -> {
                     openImageBrowser()
+                    true
+                }
+                R.id.menu_cdr_erase -> {
+                    val file = File(selectedImagePath)
+                    CdrActions.confirmErase(this, listOf(file)) { maintainCdr(file, erase = true) }
+                    true
+                }
+                R.id.menu_cdr_reclaim -> {
+                    maintainCdr(File(selectedImagePath), erase = false)
                     true
                 }
                 else -> false
@@ -132,51 +153,54 @@ class MainActivity : AppCompatActivity() {
         selectImageLauncher.launch(intent)
     }
 
-    private fun refreshStatus() {
-        lifecycleScope.launch(Dispatchers.IO) {
-            val status = UsbGadgetController.getMountStatus()
-
-            // 用 root shell 判断文件是否还在。
-            // 不能用 File.exists()：/sdcard 是 FUSE 视图，由 root 创建的镜像
-            // 属主是 root:everybody(9997)、权限 rw-rw----，app uid 读不到，
-            // File.exists() 会误报 false，导致选中项被清空。
-            var path = selectedImagePath
-            var size = selectedSizeBytes
-            var used = 0L
-
-            if (path.isNotEmpty() && !path.startsWith("content://")) {
-                val info = ImageStore.query(path)
-                if (!info.exists) {
-                    path = ""
-                    size = 0L
-                    used = 0L
-                    saveSelectedImagePath("")
-                } else {
-                    size = info.size
-                    used = info.usedBytes
+    private fun refreshStatus(afterOpticalMount: Boolean = false) {
+        if (isLoading && !afterOpticalMount) return
+        val request = ++latestStatusRequest
+        val previousPath = selectedImagePath
+        lifecycleScope.launch {
+            val (status, path, info) = withContext(Dispatchers.IO) {
+                val context = this@MainActivity
+                var status = UsbGadgetController.getMountStatus(context)
+                if (afterOpticalMount) {
+                    // The ROM can briefly reset the UDC or remove the interface during enumeration.
+                    for (attempt in 1..12) {
+                        if (status.isRewritableCd) break
+                        delay(500)
+                        status = UsbGadgetController.getMountStatus(context)
+                    }
                 }
-            } else if (path.isEmpty() && status.isMounted && status.currentFile.isNotEmpty()) {
-                path = ImageStore.toUserPath(status.currentFile)
-                saveSelectedImagePath(path)
+                var path = previousPath.ifEmpty { ImageStore.toUserPath(status.currentFile) }
+                val info = if (path.isNotEmpty() && !path.startsWith("content://")) ImageStore.query(path) else null
+                if (info != null && !info.exists) path = ""
+                Triple(status, path, info)
             }
+            if (request != latestStatusRequest || previousPath != selectedImagePath) return@launch
+            if (path != previousPath) saveSelectedImagePath(path)
+            selectedImagePath = path
+            selectedSizeBytes = info?.size ?: 0L
+            selectedUsedBytes = info?.usedBytes ?: 0L
+            isCurrentlyMounted = status.isMounted
+            opticalMountedPath = status.currentFile.takeIf { status.isRewritableCd }
+            opticalStatusError = status.opticalError
+            opticalNeedsRecovery = status.opticalNeedsRecovery
 
-            withContext(Dispatchers.Main) {
-                selectedImagePath = path
-                selectedSizeBytes = size
-                selectedUsedBytes = used
-                isCurrentlyMounted = status.isMounted
-
-                if (status.isMounted) {
-                    binding.tvStatusBadge.text = getString(R.string.status_mounted)
-                    binding.tvStatusBadge.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.status_mounted))
-                    binding.tvLunInfo.text = getString(R.string.status_lun_path, status.lunPath)
-                } else {
-                    binding.tvStatusBadge.text = getString(R.string.status_unmounted)
-                    binding.tvStatusBadge.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.status_unmounted))
-                    binding.tvLunInfo.text = getString(R.string.status_lun_path, "None")
-                }
-                updateUi()
+            val statusLabel = when {
+                status.isRewritableCd -> R.string.cdr_status_mounted
+                status.opticalNeedsRecovery -> R.string.cdr_status_unknown
+                status.isMounted -> R.string.status_mounted
+                CdrImages.isImage(path) && status.opticalError != null -> R.string.cdr_status_unknown
+                else -> R.string.status_unmounted
             }
+            binding.tvStatusBadge.setText(statusLabel)
+            val color = if (status.isMounted) R.color.status_mounted else R.color.status_unmounted
+            binding.tvStatusBadge.setTextColor(ContextCompat.getColor(this@MainActivity, color))
+            binding.tvLunInfo.text = when {
+                status.isRewritableCd -> getString(R.string.cdr_mounted_image, File(status.currentFile).name)
+                statusLabel == R.string.cdr_status_unknown -> getString(R.string.cdr_status_check_failed, status.opticalError.orEmpty())
+                else -> getString(R.string.status_lun_path, status.lunPath.ifEmpty { "None" })
+            }
+            if (afterOpticalMount) setLoading(false)
+            updateUi()
         }
     }
 
@@ -209,12 +233,28 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateFadedState(isMounted: Boolean, hasSelectedImage: Boolean) {
-        val mountEnabled = hasSelectedImage && !isMounted
-        val unmountEnabled = isMounted
-        val settingsEnabled = hasSelectedImage && !isMounted
+        val optical = CdrImages.isImage(selectedImagePath)
+        val opticalUnknown = opticalNeedsRecovery || (optical && opticalStatusError != null && !isMounted)
+        val settingsEnabled = !isLoading && hasSelectedImage && !isMounted
+        val menu = binding.topAppBar.menu
+        val canMaintain = optical && !isLoading && opticalStatusError == null &&
+            ImageStore.toRawPath(selectedImagePath) != opticalMountedPath
 
-        setElementState(binding.btnMount, mountEnabled)
-        setElementState(binding.btnUnmount, unmountEnabled)
+        menu.findItem(R.id.menu_browse_files).isVisible = !optical
+        menu.findItem(R.id.menu_browse_files).isEnabled = !isLoading
+        menu.findItem(R.id.menu_cdr_erase).isVisible = optical
+        menu.findItem(R.id.menu_cdr_erase).isEnabled = canMaintain
+        menu.findItem(R.id.menu_cdr_reclaim).isVisible = optical
+        menu.findItem(R.id.menu_cdr_reclaim).isEnabled = canMaintain
+        binding.layoutDiskSettings.visibility = if (optical) View.GONE else View.VISIBLE
+        binding.tvCdrSettings.visibility = if (optical) View.VISIBLE else View.GONE
+        binding.btnMount.setText(if (optical) R.string.cdr_mount_action else R.string.host_serve)
+        val opticalUnmount = opticalMountedPath != null || opticalUnknown || (!isMounted && optical)
+        binding.btnUnmount.setText(if (opticalUnmount) R.string.cdr_unmount_action else R.string.host_disable)
+        binding.btnSelectImage.isEnabled = !isLoading
+        binding.cardSelectedImage.isEnabled = !isLoading
+        setElementState(binding.btnMount, settingsEnabled && !opticalUnknown)
+        setElementState(binding.btnUnmount, !isLoading && (isMounted || opticalUnknown))
         setElementState(binding.switchReadOnly, settingsEnabled)
         setElementState(binding.switchCdrom, settingsEnabled)
     }
@@ -226,15 +266,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun mountSelectedImage() {
+        if (isLoading) return
+        val path = selectedImagePath
         val readOnly = binding.switchReadOnly.isChecked
         val cdrom = binding.switchCdrom.isChecked
 
         setLoading(true)
 
         lifecycleScope.launch(Dispatchers.IO) {
-            val (success, message) = UsbGadgetController.mountImage(this@MainActivity, selectedImagePath, readOnly, cdrom)
+            val (success, message) = UsbGadgetController.mountImage(this@MainActivity, path, readOnly, cdrom)
             withContext(Dispatchers.Main) {
-                setLoading(false)
+                val afterOpticalMount = success && CdrImages.isImage(path)
+                if (!afterOpticalMount) setLoading(false)
                 if (success) {
                     Snackbar.make(binding.root, message, Snackbar.LENGTH_LONG).show()
                 } else {
@@ -244,12 +287,13 @@ class MainActivity : AppCompatActivity() {
                         .setPositiveButton(android.R.string.ok, null)
                         .show()
                 }
-                refreshStatus()
+                refreshStatus(afterOpticalMount)
             }
         }
     }
 
     private fun unmountGadget() {
+        if (isLoading) return
         setLoading(true)
 
         lifecycleScope.launch(Dispatchers.IO) {
@@ -270,17 +314,41 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun setLoading(isLoading: Boolean) {
-        if (isLoading) {
-            binding.progressIndicator.visibility = View.VISIBLE
-            binding.btnMount.isEnabled = false
-            binding.btnUnmount.isEnabled = false
-            binding.btnSelectImage.isEnabled = false
-        } else {
-            binding.progressIndicator.visibility = View.GONE
-            updateFadedState(isCurrentlyMounted, selectedImagePath.isNotEmpty())
-            binding.btnSelectImage.isEnabled = true
+    private fun maintainCdr(file: File, erase: Boolean) {
+        if (isLoading) return
+        val title = if (erase) R.string.cdr_erase else R.string.cdr_reclaim
+        val progress = if (erase) R.string.cdr_erase_running else R.string.cdr_reclaim_running
+        setLoading(true)
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(title)
+            .setMessage(progress)
+            .setCancelable(false)
+            .show()
+        lifecycleScope.launch {
+            val context = this@MainActivity
+            val result = withContext(Dispatchers.IO) {
+                if (erase) CdrImages.erase(context, file.path) else CdrImages.reclaim(context, file.path)
+            }
+            dialog.dismiss()
+            setLoading(false)
+            refreshStatus()
+            val message = if (erase) {
+                if (result.success) getString(R.string.cdr_erase_done) else result.message
+            } else CdrActions.reclaimMessage(context, result)
+            if (result.success) {
+                Snackbar.make(binding.root, message, Snackbar.LENGTH_LONG).show()
+            } else {
+                MaterialAlertDialogBuilder(context).setTitle(title).setMessage(message)
+                    .setPositiveButton(android.R.string.ok, null).show()
+            }
         }
+    }
+
+    private fun setLoading(isLoading: Boolean) {
+        if (isLoading) ++latestStatusRequest
+        this.isLoading = isLoading
+        binding.progressIndicator.visibility = if (isLoading) View.VISIBLE else View.GONE
+        updateFadedState(isCurrentlyMounted, selectedImagePath.isNotEmpty())
     }
 
     private fun saveSelectedImagePath(path: String) {

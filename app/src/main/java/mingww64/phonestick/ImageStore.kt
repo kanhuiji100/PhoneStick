@@ -182,8 +182,8 @@ object ImageStore {
      */
     fun listImages(): List<File> {
         val res = Shell.cmd(
-            "for f in '$RAW_DIR'/*.img '$RAW_DIR'/*.iso '$RAW_DIR'/*.bin '$RAW_DIR'/*.raw '$RAW_DIR'/*.vhd '$RAW_DIR'/*.qcow2; do",
-            "  [ -f \"\$f\" ] && echo \"\$f\"",
+            "for f in '$RAW_DIR'/*.img '$RAW_DIR'/*.iso '$RAW_DIR'/*.bin '$RAW_DIR'/*.raw '$RAW_DIR'/*.vhd '$RAW_DIR'/*.qcow2 '$RAW_DIR'/*.[cC][dD][rR]; do",
+            "  [ -f \"\$f\" ] && printf '%s\\n' \"\$f\"",
             "done 2>/dev/null"
         ).exec()
 
@@ -206,6 +206,7 @@ object ImageStore {
      * 这个调用会经过 MediaProvider，它会把记录和属性缓存一起更新。
      */
     fun syncFuseMetadata(path: String) {
+        if (CdrImages.isImage(path) || CdrImages.isSidecar(path)) return
         val raw = toRawPath(path)
         val user = toUserPath(raw)
         if (!user.startsWith("/sdcard/")) return
@@ -222,6 +223,7 @@ object ImageStore {
         if (paths.isEmpty()) return
         val cmds = mutableListOf<String>()
         for (p in paths) {
+            if (CdrImages.isImage(p) || CdrImages.isSidecar(p)) continue
             val raw = toRawPath(p)
             val user = toUserPath(raw)
             if (!user.startsWith("/sdcard/")) continue

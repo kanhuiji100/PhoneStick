@@ -19,7 +19,10 @@ object UsbGadgetController {
         val currentFile: String = "",
         val isReadOnly: Boolean = false,
         val isCdrom: Boolean = false,
-        val lunPath: String = ""
+        val lunPath: String = "",
+        val isRewritableCd: Boolean = false,
+        val opticalError: String? = null,
+        val opticalNeedsRecovery: Boolean = false
     )
 
     fun isRootAvailable(): Boolean {
@@ -73,6 +76,7 @@ object UsbGadgetController {
         return ""
     }
 
+    @Synchronized
     fun mountImage(context: Context, pathOrUri: String, readOnly: Boolean, cdrom: Boolean): Pair<Boolean, String> {
         if (!isRootAvailable()) {
             return Pair(false, "无法获取 Root 权限")
@@ -87,6 +91,27 @@ object UsbGadgetController {
         // gadget 绑定 FUSE 路径（/sdcard、/storage/emulated）会带来额外的
         // 权限层与性能开销，直接用原始路径更稳。
         resolvedPath = ImageStore.toRawPath(resolvedPath)
+
+        val optical = CdrImages.status(context)
+        if (CdrImages.isImage(resolvedPath)) {
+            if (optical.error != null) {
+                return Pair(false, context.getString(R.string.cdr_status_check_failed, optical.error))
+            }
+            if (optical.path != null || getLegacyMountStatus().isMounted) {
+                return Pair(false, context.getString(R.string.cdr_other_mount_active))
+            }
+            val result = CdrImages.start(context, resolvedPath)
+            return Pair(result.success, if (result.success) context.getString(R.string.cdr_mount_done) else result.message)
+        }
+        if (optical.path != null) {
+            return Pair(false, context.getString(R.string.cdr_unmount_first))
+        }
+        if (optical.needsRecovery) {
+            return Pair(false, context.getString(R.string.cdr_status_check_failed, optical.error.orEmpty()))
+        }
+        if (CdrImages.isSidecar(resolvedPath)) {
+            return Pair(false, context.getString(R.string.cdr_sidecar_import_error))
+        }
 
         val escapedPath = resolvedPath.replace("'", "'\\''")
         val existsCmd = Shell.cmd(
@@ -360,9 +385,16 @@ object UsbGadgetController {
         }
     }
 
-    fun unmountImage(context: Context? = null): Pair<Boolean, String> {
+    @Synchronized
+    fun unmountImage(context: Context): Pair<Boolean, String> {
         if (!isRootAvailable()) {
             return Pair(false, "无法获取 Root 权限")
+        }
+
+        val optical = CdrImages.status(context)
+        if (optical.path != null || optical.needsRecovery || (optical.error != null && !getLegacyMountStatus().isMounted)) {
+            val result = CdrImages.stop(context)
+            return Pair(result.success, if (result.success) context.getString(R.string.cdr_unmount_done) else result.message)
         }
 
         val configFs = getConfigFsPath()
@@ -398,13 +430,7 @@ object UsbGadgetController {
         }.toTypedArray()
 
         val result = Shell.cmd(*unmountScript).exec()
-        if (context != null) {
-            restoreOriginalUsbConfig(context)
-        } else {
-            val defConfig = Shell.cmd("getprop sys.usb.config").exec().out.firstOrNull() ?: "adb"
-            val restoredConfig = defConfig.replace("mass_storage,", "").replace(",mass_storage", "").replace("mass_storage", "none")
-            Shell.cmd("setprop sys.usb.config $restoredConfig").exec()
-        }
+        restoreOriginalUsbConfig(context)
 
         val cleared = result.out.any { it.trim() == "UNMOUNT_SUCCESS" }
         return if (result.isSuccess && cleared) {
@@ -435,9 +461,23 @@ object UsbGadgetController {
         }
     }
 
-    fun getMountStatus(): MountStatus {
+    @Synchronized
+    fun getMountStatus(context: Context): MountStatus {
         if (!isRootAvailable()) return MountStatus()
 
+        val optical = CdrImages.status(context)
+        if (optical.path != null) {
+            return MountStatus(
+                isMounted = true,
+                currentFile = optical.path,
+                isCdrom = true,
+                isRewritableCd = true
+            )
+        }
+        return getLegacyMountStatus().copy(opticalError = optical.error, opticalNeedsRecovery = optical.needsRecovery)
+    }
+
+    private fun getLegacyMountStatus(): MountStatus {
         val configFs = getConfigFsPath()
         val cfgRoot = configFs.ifEmpty { "/config" }
 

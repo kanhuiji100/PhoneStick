@@ -273,6 +273,9 @@ object ImageCreator {
      * @return Pair(是否成功, 描述信息)
      */
     private fun formatImageNow(path: String, fmt: String): Pair<Boolean, String> {
+        if (CdrImages.isImage(path) || CdrImages.isSidecar(path)) {
+            return Pair(false, "请使用「擦除光盘」清空可擦写光盘。")
+        }
         val sizeBytes = getFileSize(path)
         if (sizeBytes <= 0) return Pair(false, "镜像为空或无法读取")
 

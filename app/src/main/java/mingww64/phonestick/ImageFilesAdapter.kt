@@ -22,6 +22,7 @@ class ImageFilesAdapter(
     private val onFileDeleted: (File) -> Unit,
     private val onFileRenamed: (File, File) -> Unit,
     private val onFileCompact: (File) -> Unit = {},
+    private val onCdrErase: (File) -> Unit,
     /** 打开镜像内文件浏览器（查看/添加/删除/读出） */
     private val onFileBrowse: (File) -> Unit = {}
 ) : RecyclerView.Adapter<ImageFilesAdapter.ViewHolder>() {
@@ -59,13 +60,13 @@ class ImageFilesAdapter(
             usedProvider(file.absolutePath)
         )
 
-        if (file.extension.equals("iso", ignoreCase = true)) {
+        if (file.extension.equals("iso", ignoreCase = true) || CdrImages.isImage(file.name)) {
             holder.binding.ivFileIcon.setImageResource(R.drawable.ic_disc_vector)
         } else {
             holder.binding.ivFileIcon.setImageResource(R.drawable.ic_sd_storage_vector)
         }
 
-        val isSelected = file.absolutePath == selectedPath
+        val isSelected = file.absolutePath == ImageStore.toRawPath(selectedPath)
 
         // Set active box outline stroke and active badge
         if (isSelected) {
@@ -112,17 +113,17 @@ class ImageFilesAdapter(
 
     private fun showPopupMenu(context: Context, anchorView: View, file: File) {
         val popup = PopupMenu(context, anchorView)
-        popup.menu.add(context.getString(R.string.browse_files))
-        popup.menu.add("立即挂载")
-
-        // 所有镜像都提供空间回收入口：
-        //   - 稀疏镜像：回收已删除文件留下的块
-        //   - 非稀疏镜像（预分配，或被 PC/其他工具写满）：把文件系统里的空闲块打洞，
-        //     等价于"压缩"，400MB 的镜像常常能压回几十 MB
-        // 不可识别的文件系统会在执行时给出明确提示，不需要在这里预先判断。
-        popup.menu.add(context.getString(R.string.image_reclaim_space))
-
-        popup.menu.add("重命名")
+        val optical = CdrImages.isImage(file.name)
+        if (optical) {
+            popup.menu.add(R.string.cdr_mount_action)
+            popup.menu.add(R.string.cdr_erase)
+            popup.menu.add(R.string.cdr_reclaim)
+        } else {
+            popup.menu.add(R.string.browse_files)
+            popup.menu.add("立即挂载")
+            popup.menu.add(R.string.image_reclaim_space)
+            popup.menu.add("重命名")
+        }
         popup.menu.add("删除")
 
         popup.setOnMenuItemClickListener { item ->
@@ -131,11 +132,15 @@ class ImageFilesAdapter(
                     onFileBrowse(file)
                     true
                 }
-                "立即挂载" -> {
+                "立即挂载", context.getString(R.string.cdr_mount_action) -> {
                     onFileMount(file)
                     true
                 }
-                context.getString(R.string.image_reclaim_space) -> {
+                context.getString(R.string.cdr_erase) -> {
+                    onCdrErase(file)
+                    true
+                }
+                context.getString(R.string.image_reclaim_space), context.getString(R.string.cdr_reclaim) -> {
                     onFileCompact(file)
                     true
                 }
@@ -163,7 +168,12 @@ class ImageFilesAdapter(
             .setView(input)
             .setPositiveButton("重命名") { _, _ ->
                 val newName = input.text.toString().trim()
-                if (newName.isNotEmpty() && newName != file.name) {
+                if (!CdrImages.isValidName(newName) || CdrImages.isImage(newName) || CdrImages.isSidecar(newName)) {
+                    MaterialAlertDialogBuilder(context).setMessage(R.string.image_rename_invalid)
+                        .setPositiveButton(android.R.string.ok, null).show()
+                    return@setPositiveButton
+                }
+                if (newName != file.name) {
                     // 用 shell 重命名：镜像属主可能是 root/media_rw，
                     // app 的 File.renameTo() 会因权限失败。
                     // 走 /sdcard（FUSE）路径，MediaProvider 才会跟着改记录，
@@ -176,8 +186,7 @@ class ImageFilesAdapter(
                     val eOld = (if (useFuse) userOld else rawOld).replace("'", "'\\''")
                     val eNew = (if (useFuse) userNew else rawNew).replace("'", "'\\''")
                     val r = com.topjohnwu.superuser.Shell.cmd(
-                        "if [ ! -e '$eNew' ]; then mv -f '$eOld' '$eNew' && echo RENAMED; fi",
-                        if (useFuse) "rm -f '" + rawOld.replace("'", "'\\''") + "' 2>/dev/null || true" else "true"
+                        "if [ ! -e '$eNew' ] && [ ! -L '$eNew' ]; then mv -f '$eOld' '$eNew' && echo RENAMED; fi"
                     ).exec()
                     if (r.out.contains("RENAMED")) {
                         val newFile = File(file.parentFile, newName)
@@ -191,11 +200,11 @@ class ImageFilesAdapter(
     }
 
     private fun showDeleteDialog(context: Context, file: File) {
-        val isSelected = file.absolutePath == selectedPath
-        val msg = if (isSelected) {
-            "“${file.name}”正在使用中。删除会先卸载 U 盘，再删除该文件。是否继续？"
-        } else {
-            "确定要删除“${file.name}”吗？"
+        val isSelected = file.absolutePath == ImageStore.toRawPath(selectedPath)
+        val msg = when {
+            CdrImages.isImage(file.name) -> context.getString(R.string.cdr_delete_confirm, file.name)
+            isSelected -> "“${file.name}”正在使用中。删除会先卸载 U 盘，再删除该文件。是否继续？"
+            else -> "确定要删除“${file.name}”吗？"
         }
 
         MaterialAlertDialogBuilder(context)

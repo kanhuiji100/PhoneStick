@@ -16,6 +16,10 @@
         file="usbmountr.txt"
         url="https://github.com/Streetwalrus/android_usb_msd" />
     <license
+        name="RP2350 CD-RW emulator"
+        type="MIT License"
+        file="rp2350-cdrw-emu.txt" />
+    <license
         name="TopJohnWu / libsu"
         type="Apache 2.0"
         file="libsu.txt"

@@ -146,6 +146,11 @@ class ImageBrowserActivity : AppCompatActivity() {
             finish()
             return
         }
+        if (CdrImages.isImage(imagePath) || CdrImages.isSidecar(imagePath)) {
+            toast(getString(R.string.cdr_browse_on_host))
+            finish()
+            return
+        }
         openImage()
     }
 
@@ -174,7 +179,7 @@ class ImageBrowserActivity : AppCompatActivity() {
     private fun openImage() {
         setLoading(true)
         lifecycleScope.launch(Dispatchers.IO) {
-            val status = UsbGadgetController.getMountStatus()
+            val status = UsbGadgetController.getMountStatus(this@ImageBrowserActivity)
             val sameFile = status.isMounted &&
                 ImageStore.toRawPath(status.currentFile) == ImageStore.toRawPath(imagePath)
 

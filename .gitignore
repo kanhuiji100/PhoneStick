@@ -13,3 +13,4 @@
 
 # native 目录只提交源码，编译产物由 CI/本地生成
 /native/pstrim
+/native/cdrw/pscdrw

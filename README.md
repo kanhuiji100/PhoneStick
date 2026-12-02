@@ -1,173 +1,68 @@
-# PhoneStick 📱💾
+# PhoneStick
+
+PhoneStick 可以把已取得 Root 权限的 Android 手机变成 **USB U 盘、只读 CD-ROM 光驱或可擦写 CD-RW 光驱**。这是 [mingww64/PhoneStick](https://github.com/mingww64/PhoneStick) 的中文分支，当前版本为 **2.5.0**（versionCode 28）。
 
 <p align="center">
-  <img src="docs/img/icon.png" width="128" height="128" alt="PhoneStick Icon">
+  <img src="docs/img/screenshot_main.png" width="320" alt="PhoneStick 主界面">
+  <img src="docs/img/screenshot_cdrw.png" width="320" alt="PhoneStick 可擦写光盘界面">
 </p>
 
-PhoneStick turns your rooted Android device into a USB Mass Storage drive or CD-ROM emulator using Android Kernel ConfigFS and USB gadget drivers.
+## 下载与安装
 
-<p align="center">
-  <img src="docs/img/screenshot_main.png" width="360" alt="PhoneStick Screenshot">
-</p>
+下载并安装 [`PhoneStick-2.5.0-cn.apk`](https://github.com/kanhuiji100/PhoneStick/releases/download/v2.5.0/PhoneStick-2.5.0-cn.apk)，也可以在电脑上运行 `adb install -r PhoneStick-2.5.0-cn.apk`。如果已安装的版本签名不同，请先备份镜像，再卸载旧版并安装新版。 [GitHub Release](https://github.com/kanhuiji100/PhoneStick/releases/tag/v2.5.0)
 
----
+- 手机需为 ARM64，运行 Android 7.0 或更新版本，并能为 PhoneStick 授予 Root 权限（例如通过 Magisk、KernelSU 或 APatch）。
+- U 盘和 CD-ROM 需要内核提供 USB Mass Storage gadget（`f_mass_storage`）和可用的 ConfigFS gadget。CD-RW 需要 USB gadget ConfigFS 和 FunctionFS，实际可用性取决于手机内核和 ROM。
 
-> **本仓库是 [`mingww64/PhoneStick`](https://github.com/mingww64/PhoneStick) 的个人分支（fork）。**
-> 上游基线为 `v2.3.1-beta`（2.3.0 系列），本分支在其之上修复了镜像位置、分区表、稀疏占用等问题，
-> 并做了中文化、空间回收等增强，当前版本 **2.4.5**（versionCode 27）。
->
-> 主要增强：
-> - **稀疏镜像**：`truncate` 秒建，物理占用随写入增长（4GB 约 2 秒，8GB 实测 126MB）
-> - **中文界面**：布局、对话框、菜单、通知全中文
-> - **释放未使用空间**：支持 FAT32 / exFAT / NTFS / ext4，MBR / GPT / 无分区表，多分区逐个处理，
->   并带零块压缩（inode 表等零填充元数据也能压掉）
-> - **镜像内文件浏览**（2.4.2）：直接查看 / 添加 / 删除 / 读出镜像里的文件，
->   内核挂载读写；NTFS 在无写驱动的老内核上落到内置只读解析器
-> - 修复：MediaStore 记录滞后导致文件管理器显示旧大小；裸盘镜像不被识别为稀疏
-> - 安装包在 [Releases](https://github.com/kanhuiji100/PhoneStick/releases) 下载（仓库内不存 APK；**不支持 F-Droid**，元数据已移除）
-> - 与原版签名不同，覆盖安装前需先 `adb uninstall mingww64.phonestick`
-> - 签名密钥随仓库公开（可复现构建），因此请只从 Releases 下载安装包
+## 使用
 
-| 版本 | 主要改动 |
-|---|---|
-| 2.3.1 | 镜像移到 `/data/media/0`（SELinux 可写）；MBR 分区数动态计算；格式化失败上报；定位 Windows 驱动抢占 MS 接口 |
-| 2.3.2 | **稀疏镜像**（`truncate`）：8GB 镜像创建约 2 秒、占用 126MB，解决 >2GB OOM；列表显示实际占用 |
-| 2.3.3 | **中文界面**；挂载默认读写；新增**释放未使用空间**（FAT32，`fallocate(PUNCH_HOLE)` 打洞） |
-| 2.3.4 | 修复文件管理器永远显示旧大小（MediaStore / FUSE 记录滞后），列表加载时自愈 |
-| 2.3.5 | 修复裸盘镜像不被识别为稀疏（`used > 0` 判定错误） |
-| 2.3.6 | 空间回收支持 exFAT / NTFS / ext4（初版，布局识别不全） |
-| 2.3.7 | 回收补全 GPT / 无分区表；修正 ext4 位图寻址与 GPT 头偏移 |
-| 2.4.0 | 多分区镜像逐个回收；回收入口对所有镜像开放 |
-| 2.4.1 | ext4 `BLOCK_UNINIT` 组参与回收 + 零块扫描；新增 `--stats` / `--map` 诊断 |
-| 2.4.2 | **镜像内文件浏览**：查看 / 添加 / 删除 / 读出 / 新建 / 重命名；内核 loop 挂载读写 + 内置 NTFS 只读解析器 |
-| 2.4.3 | 修复挂载状态误报（`lun.0/file` 有残留也报已挂载）；删除从未成功过的自建 ConfigFS gadget 兜底路径；修复浅色模式下状态栏图标反色不可见 |
-| 2.4.4 | **configfs 直接管线**：HAL 不支持 mass_storage 的 ROM（MI 6 类原生等）也可挂载（自动恢复 MTP 回退、解绑→链接→重绑）；状态栏/标题栏/内容区颜色统一（含滚动）；FAB 扁平化；格式化模式等 6 处英文残留汉化；CI 测试镜像改偏移挂载 |
-| 2.4.5 | **代码清理 + APK 优化**：R8/资源收缩（release 5.48→2.53MB，-54%）；删除 android_usb 老 sysfs 路径等死代码；挂载判定逻辑两处重复合一；`ensureOwnGadget` 链接改 cd+相对路径（伪 fs 兼容）；移除过时翻译/fastlane 元数据 |
+| 目标 | 操作 |
+| --- | --- |
+| 挂载 U 盘 | 选择或导入裸磁盘镜像（如 `.img`、`.raw`、`.bin`），或者创建 FAT32、exFAT、ext4 或未格式化的镜像，然后点击「挂载 U 盘」。默认读写，需要写保护时打开「只读模式」。在手机上格式化需要 ROM 提供相应工具。 |
+| 挂载只读光盘 | 选择 `.iso`，打开「光驱模拟」，再挂载。 |
+| 刻录或擦除光盘 | 创建「可擦写光盘（.cdr）」，或导入已有 `.cdr`，然后点击「挂载光盘」。在电脑上刻录或访问光盘文件。卸载后可用「擦除光盘」清空介质，或用「释放光盘空间」回收受支持 UDF 卷的空闲块。详见 [CD-RW 使用与兼容性](docs/cdrw.md)。 |
+| 在手机上管理镜像内的文件 | 从主界面或镜像列表的菜单打开「浏览文件」。可查看和导出文件，有可写内核驱动时还可导入、删除、建目录和重命名。内核挂载失败时，NTFS 可使用内置只读解析器。详见 [镜像内文件浏览](docs/browse.md)。 |
+| 回收磁盘镜像的占用 | 先从电脑弹出介质，再从 PhoneStick 卸载。对 FAT32、exFAT、NTFS 或 ext4 镜像，选择「释放未使用空间」。支持 MBR 主分区、GPT 和无分区表的镜像，逐个处理识别到的分区。 |
 
-细节见 [`docs/handoff.md`](docs/handoff.md)（逐版本改动与实测数据）、
-[`docs/design.md`](docs/design.md)（稀疏镜像与打洞回收的方案论证）、
-[`docs/browse.md`](docs/browse.md)（镜像内文件浏览：两条数据通路、支持矩阵、离线验证）。
+磁盘镜像默认稀疏分配，`.cdr` 始终稀疏创建。电脑看到完整逻辑容量，手机占用随写入增长。在电脑上删除文件后，使用对应的回收菜单才能释放手机上的镜像块。通过普通文件复制、MTP 或 `adb push` 迁移镜像时，空洞可能被填实。备份 CD-RW 时，请同时保留 `.cdr` 与同名 `.cdr.meta`，以保存会话和格式化状态。 [镜像与空间回收设计](docs/design.md)
 
-## Features
+USB 大容量存储按原始扇区访问后备文件。请先将动态 VHD、QCOW2 或 VDI 等容器转换为 raw 镜像，再用 PhoneStick 挂载。设备上当前挂载的镜像需要先卸载，才能切换到另一种 USB 介质。
 
-上游能力：
+### CD-RW 实测
 
-- **Material Design 3**：动态明暗主题、悬浮操作按钮。
-- **Mount Raw Disk Images**：直接把 `.img` / `.iso` / `.bin` / `.raw` / `.vhd` / `.qcow2` 挂成 U 盘或光驱。
-- **Zero-Copy SAF Resolution**：把外部存储 URI（SD 卡、下载目录）解析成内核可直接使用的路径，不复制文件。
-- **Emulation Modes**：只读模式与虚拟 CD-ROM。
-- **ConfigFS & Sysfs Support**：同时支持 `/config/usb_gadget/g1`、`/sys/kernel/config` 与 sysfs LUN。
-- **Blank Image Creation**：App 内创建并格式化空白镜像。
+Redmi K20 Pro 搭配 Linux 已验证 USB 枚举、ADB 重连、ISO 刻录与读回、快速擦除和 UDF 空间回收。UDF 测试释放了 **13.23 MiB**，保留文件的 SHA-256 一致。**16 GiB** 空白光盘镜像创建时分配了零个数据块。Windows CD-RW（资源管理器和 ImgBurn）尚未实测。
 
-本分支新增：
+CD-RW 的 MMC 容量上限为 **8 TiB 减 2,048 字节**。实际容量还受手机文件系统的单文件上限、可用空间和主机刻录软件限制。 [CD-RW 容量说明](docs/cdrw.md#容量限制)
 
-- **稀疏镜像**：逻辑容量固定、物理占用按写入量增长，创建秒级完成。
-- **释放未使用空间**：按文件系统位图找出空闲簇并打洞，不重写数据、不需要额外空间。
-  支持 **FAT32 / exFAT / NTFS / ext4**，分区布局支持 **MBR / GPT / 无分区表**。
-- **中文界面**：布局、对话框、菜单、通知全中文。
-- **容量与占用显示**：`8.00 GB · 已用 264 MB`、`2.00 GB · 未写入`。
-- **镜像内文件浏览**：`ImageFs` 抽象 + 两条通路 —— 内核 loop 挂载（读写，
-  FAT32 / exFAT / ext4，以及有驱动的 NTFS）与内置用户态只读解析器（老内核上的 NTFS）。
-  支持查看、导入、删除、导出、新建文件夹、重命名；与 USB gadget 互斥，
-  退出浏览页会自动恢复 U 盘挂载。
+## 构建和测试
 
-## Requirements
-
-- 已 root 的 Android 设备（Magisk / KernelSU / APatch）
-- 内核支持 USB Mass Storage gadget（`CONFIG_USB_F_MASS_STORAGE` 或 ConfigFS）
-- `minSdk 24`，`targetSdk 34`，`compileSdk 34`
-
-## 构建
-
-仓库根目录就是 Android 工程根，可直接用 Android Studio 打开。
+在仓库根目录用 Android Studio 打开工程，或配置 JDK 17（也可使用 JDK 21）和 Android SDK 34 后运行 Gradle。SDK 路径可用 `ANDROID_HOME` 或 `local.properties` 的 `sdk.dir` 配置。项目的 `compileSdk` 和 `targetSdk` 均为 34。
 
 ```bash
-# 方式一：容器（推荐，环境干净；Dockerfile 含 Android SDK 34 + JDK 21）
-docker build -t ps-build sdkbuild
-docker run --rm -v "$PWD:/work" -w /work ps-build \
-  bash -lc "chmod +x gradlew && ./gradlew assembleRelease"
-
-# 方式二：本机（需要 Android SDK 34 + JDK 17/21）
-echo "sdk.dir=/opt/android-sdk" > local.properties
-chmod +x gradlew
 ./gradlew assembleRelease
 ```
 
-产物：`app/build/outputs/apk/release/app-release.apk`。
-
-`app/src/main/assets/pstrim` 是随包分发的 aarch64 静态可执行文件，**构建时必需**，
-仓库中已提供，一般不用重新编译。需要改源码时：
+也可使用仓库提供的构建容器（JDK 21、Android SDK 34）。
 
 ```bash
-aarch64-linux-gnu-gcc -static -O2 -o pstrim native/pstrim.c
-cp pstrim app/src/main/assets/pstrim
+docker build -t ps-build sdkbuild
+docker run --rm -v "$PWD:/work" -w /work ps-build ./gradlew assembleRelease
 ```
 
-签名使用仓库内的 `app/release.jks`，密钥口令见 `app/build.gradle`。密钥是随仓库公开的
-（换取任何人都能复现构建），请只从 Releases 下载安装包。
+本地 Release 产物为 `app/build/outputs/apk/release/app-release.apk`。构建会打包已有的 ARM64 原生工具 `pstrim` 和 `pscdrw`。修改 C 源码时，按 [原生工具构建说明](native/README.md) 更新相应二进制后再构建 APK。
 
-## 安装
+[GitHub Actions CI](.github/workflows/ci.yml) 生成测试镜像、运行 JVM 单元测试与 `pstrim` 主机回归，并构建 Debug APK。CD-RW 的 C 和 Python 主机回归可在 Linux 上单独运行。
 
 ```bash
-adb uninstall mingww64.phonestick        # 签名与上游正式版不同，覆盖安装会失败
-adb install PhoneStick-2.3.7-cn.apk      # 从 Releases 下载
+make -C native/cdrw test
 ```
 
-## 使用要点
+## 文档与排查
 
-1. 选择或创建镜像（建议勾选稀疏）→ 挂载 U 盘。
-2. 挂载后默认**读写**，需要只读时打开「只读模式」。
-3. 删除文件后宿主侧占用不会自动下降，用列表项菜单里的「**释放未使用空间**」回收。
-   回收前需先卸载，否则会提示镜像被占用。
-4. 电脑上没出现盘符？先跑诊断脚本：
-   `powershell -ExecutionPolicy Bypass -File .\tools\diagnose-windows-usb.ps1`
+- [Windows U 盘使用与检查](docs/windows.md) · [常见故障](docs/troubleshooting.md)
+- [CD-RW 使用与兼容性](docs/cdrw.md) · [镜像内文件浏览与离线测试](docs/browse.md)
+- [镜像与空间回收设计](docs/design.md) · [原生工具](native/README.md) · [维护说明](docs/handoff.md)
 
-## 文档与工具
+## 许可证
 
-| 路径 | 内容 |
-|---|---|
-| [`docs/handoff.md`](docs/handoff.md) | 版本演进（2.3.1 → 2.4.x）、每轮改动、遗留问题与待办 |
-| [`docs/design.md`](docs/design.md) | 稀疏镜像方案研究、空间回收实现、几轮 bug 的根因与验证数据 |
-| [`docs/browse.md`](docs/browse.md) | 镜像内文件浏览：两条数据通路、支持矩阵、离线/真机验证 |
-| [`docs/troubleshooting.md`](docs/troubleshooting.md) | 早期根因排查（SELinux 写权限、MBR 截断、Windows 驱动抢占接口） |
-| [`docs/windows.md`](docs/windows.md) | Windows 侧环境搭建、构建、验证与故障对照表 |
-| `native/pstrim.c` | 多文件系统打洞工具源码（随包二进制 `assets/pstrim` 的来源） |
-| `tools/make-fs-test-images.sh` | 生成 JVM 单测与 pstrim 回归用的测试镜像（FAT32/exFAT/NTFS/ext4 × MBR/GPT/超级软盘） |
-| `tools/diagnose-windows-usb.ps1` | Windows 只读诊断：adb → LUN → 配置链接 → MS 接口绑定 → 盘符 |
-| `tools/fix-windows-usb-driver.ps1` | 备份并移除抢占 MS 接口的 OEM ADB 驱动包，`-Restore` 还原 |
-| `tools/device-doctor.sh` | 手机侧一键体检 |
-| `tools/cleanup-device.sh` | 清理调试遗留文件（备份文件显式保留） |
-| `sdkbuild/Dockerfile` | 容器化构建环境 |
-
-## 已知限制
-
-- `pstrim` 只编译了 **arm64-v8a**（本项目只面向真机手机，不计划支持其他架构）。
-- 回收与浏览都只认 **MBR 4 主分区 / GPT 条目**，扩展分区 / 逻辑分区不展开；
-  浏览多分区镜像时只打开**容量最大**的可识别分区。
-- NTFS 写入依赖内核驱动（`ntfs3` / `ufsd`）；老内核上内置解析器只读。
-- 镜像在手机内部复制（`cp` / `dd`）会**丢失稀疏性**——toybox 没有 `conv=sparse`；
-  需要保稀疏请在 PC 上操作（`cp --sparse=always` / `rsync -S` / `qemu-img convert -O raw`）。
-- `/sdcard` 是 FUSE 视图，MediaStore 记录可能滞后；App 已做同步与自愈，
-  但用电脑直接改镜像之后，文件管理器里的大小要等 App 打开列表才刷新。
-- 部分 OEM 的 ADB 驱动包（如 OPLUS `oem213.inf`）会按硬件 ID 抢占大容量存储接口，
-  导致 Windows 看不到盘。属主机侧问题，见 `docs/troubleshooting.md` 第十五节。
-
-## 与上游同步
-
-```bash
-git remote add upstream https://github.com/mingww64/PhoneStick.git   # 如未添加
-git fetch upstream
-git rebase upstream/master
-```
-
-若本地仓库是浅克隆（从 zip 打包环境带过来的，`.git/shallow` 存在），
-`rebase` 前先 `git fetch --unshallow` 补全历史。
-
-本分支为保持可读性，提交按「源码 / 文档 / 构建环境」分开，rebase 时冲突一般集中在
-`app/build.gradle`（版本号）与 `strings.xml`（翻译）。
-
-## License
-
-[MIT License](LICENSE)
-
-Original work by streetwalrus, dratini0, donfanning, Swyter, and JinbaIttai.
+项目使用 MIT 许可证。CD-RW 的 MMC 实现来自 RP2350 CD-RW emulator，并保留其 MIT 许可和署名。 [项目许可证](LICENSE) · [CD-RW 许可证](native/cdrw/LICENSE)

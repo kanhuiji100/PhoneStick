@@ -51,6 +51,9 @@ object ImageFsMount {
      */
     fun open(imagePath: String): OpenResult {
         val raw = ImageStore.toRawPath(imagePath)
+        if (CdrImages.isImage(raw) || CdrImages.isSidecar(raw)) {
+            return OpenResult.Err("可擦写光盘请挂载到电脑后浏览。")
+        }
         val info = ImageStore.query(raw)
         if (!info.valid) return OpenResult.Err("镜像不存在或为空")
 

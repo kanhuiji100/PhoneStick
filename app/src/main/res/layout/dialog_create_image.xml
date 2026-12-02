@@ -91,6 +91,7 @@
     </HorizontalScrollView>
 
     <com.google.android.material.textfield.TextInputLayout
+        android:id="@+id/layoutImageSize"
         style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -109,7 +110,7 @@
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="文件系统格式："
+        android:text="@string/create_image_format_label"
         android:textAppearance="?attr/textAppearanceBodyMedium"
         android:layout_marginBottom="8dp" />
 
@@ -134,6 +135,13 @@
                 android:layout_height="wrap_content"
                 android:checked="true"
                 android:text="FAT32" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipFsCdr"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/cdr_type" />
 
             <com.google.android.material.chip.Chip
                 android:id="@+id/chipFsExt4"
@@ -169,10 +177,11 @@
         android:text="稀疏镜像（按需占用空间）" />
 
     <TextView
+        android:id="@+id/tvSparseSummary"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginBottom="16dp"
-        android:text="瞬间创建。文件只占用实际写入的数据，电脑端仍显示完整容量。取消勾选则预先占满整个容量。"
+        android:text="@string/create_image_sparse_summary"
         android:textAppearance="?attr/textAppearanceBodySmall"
         android:alpha="0.7" />
 

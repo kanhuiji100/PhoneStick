@@ -72,6 +72,9 @@ object ImageCompactor {
      */
     fun trim(context: Context, path: String): Result {
         val raw = ImageStore.toRawPath(path)
+        if (CdrImages.isImage(raw) || CdrImages.isSidecar(raw)) {
+            return Result(false, context.getString(R.string.cdr_use_reclaim))
+        }
         val beforeInfo = ImageStore.query(raw)
         if (!beforeInfo.valid) return Result(false, "镜像不存在或为空")
         val before = beforeInfo.usedBytes

@@ -6,14 +6,15 @@ import android.net.Uri
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.util.Log
 import java.io.File
 
 object UriPathResolver {
     private const val TAG = "UriPathResolver"
 
-    fun getRealPathFromUri(context: Context, uri: Uri): String {
-        val path = getRealPathFromUriInternal(context, uri)
+    fun getRealPathFromUri(context: Context, uri: Uri, allowCopy: Boolean = true): String {
+        val path = getRealPathFromUriInternal(context, uri, allowCopy)
         if (path.startsWith("/storage/emulated/")) {
             val passThroughPath = path.replaceFirst("/storage/emulated/", "/mnt/pass_through/0/emulated/")
             if (checkExistsViaRoot(passThroughPath)) {
@@ -29,7 +30,13 @@ object UriPathResolver {
         return path
     }
 
-    private fun getRealPathFromUriInternal(context: Context, uri: Uri): String {
+    fun displayName(context: Context, uri: Uri): String? = runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')
+
+    private fun getRealPathFromUriInternal(context: Context, uri: Uri, allowCopy: Boolean): String {
         Log.d(TAG, "Resolving URI: $uri")
 
         // 1. Direct file scheme
@@ -111,8 +118,13 @@ object UriPathResolver {
             if (!path.isNullOrEmpty() && checkExistsViaRoot(path)) return path
         }
 
-        // 3. Fallback: Copy to app internal storage cache if direct filesystem path not readable by kernel
-        return copyUriToAppCache(context, uri)
+        // Optical imports stage their own copy and must never use the legacy replace-in-place fallback.
+        val name = displayName(context, uri).orEmpty()
+        return if (allowCopy && !CdrImages.isImage(name) && !CdrImages.isSidecar(name)) {
+            copyUriToAppCache(context, uri)
+        } else {
+            uri.toString()
+        }
     }
 
     private fun checkExistsViaRoot(path: String): Boolean {

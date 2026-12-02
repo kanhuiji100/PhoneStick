@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.core.view.children
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
@@ -44,6 +45,7 @@ class ImageChooserActivity : AppCompatActivity() {
     private val imageFiles = mutableListOf<File>()
     private var isSpeedDialOpen = false
     private var currentlySelectedPath: String = ""
+    private var isLoading = false
 
     /** path -> size(bytes)，来自 root shell 的 stat */
     private val fileSizes = mutableMapOf<String, Long>()
@@ -74,10 +76,11 @@ class ImageChooserActivity : AppCompatActivity() {
 
         currentlySelectedPath = intent.getStringExtra("selected_path") ?: ""
 
-        binding.toolbar.setNavigationOnClickListener { finishWithResult() }
+        binding.toolbar.setNavigationOnClickListener { if (!isLoading) finishWithResult() }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (isLoading) return
                 if (isFormatSelectionMode) {
                     exitFormatSelectionMode()
                 } else {
@@ -108,6 +111,11 @@ class ImageChooserActivity : AppCompatActivity() {
                 "application/x-iso9660-image",
                 "application/x-raw-disk-image",
                 "application/x-cd-image",
+                "application/vnd.corel-draw",
+                "application/x-coreldraw",
+                "image/vnd.corel-draw",
+                "image/x-coreldraw",
+                "application/x-cdr",
                 "application/vnd.iso",
                 "application/x-vhd",
                 "application/x-qemu-disk"
@@ -239,7 +247,10 @@ class ImageChooserActivity : AppCompatActivity() {
                 }
                 loadImages()
             },
-            onFileCompact = { file -> reclaimSpace(file) },
+            onFileCompact = { file ->
+                if (CdrImages.isImage(file.name)) reclaimCdrSpace(file) else reclaimSpace(file)
+            },
+            onCdrErase = { file -> showFormatSelectionDialog(listOf(file)) },
             onFileBrowse = { file ->
                 startActivity(
                     Intent(this, ImageBrowserActivity::class.java)
@@ -255,10 +266,16 @@ class ImageChooserActivity : AppCompatActivity() {
     }
 
     private fun handleDeleteFile(file: File) {
+        if (isLoading) return
+        if (CdrImages.isImage(file.name)) {
+            executeBatchDelete(listOf(file))
+            return
+        }
         setLoading(true)
         lifecycleScope.launch(Dispatchers.IO) {
-            val status = UsbGadgetController.getMountStatus()
-            val isMountedImage = status.isMounted && (status.currentFile == file.absolutePath || currentlySelectedPath == file.absolutePath)
+            val status = UsbGadgetController.getMountStatus(this@ImageChooserActivity)
+            val isMountedImage = status.isMounted && !status.isRewritableCd &&
+                (status.currentFile == file.absolutePath || currentlySelectedPath == file.absolutePath)
             
             if (isMountedImage) {
                 UsbGadgetController.unmountImage(this@ImageChooserActivity)
@@ -300,9 +317,9 @@ class ImageChooserActivity : AppCompatActivity() {
      */
     private fun reclaimSpace(file: File) {
         lifecycleScope.launch(Dispatchers.IO) {
-            val status = UsbGadgetController.getMountStatus()
+            val status = UsbGadgetController.getMountStatus(this@ImageChooserActivity)
             val raw = ImageStore.toRawPath(file.absolutePath)
-            val mounted = status.isMounted && (
+            val mounted = status.isMounted && !status.isRewritableCd && (
                 ImageStore.toRawPath(status.currentFile) == raw ||
                     ImageStore.toRawPath(currentlySelectedPath) == raw
                 )
@@ -361,6 +378,28 @@ class ImageChooserActivity : AppCompatActivity() {
         }
     }
 
+    private fun reclaimCdrSpace(file: File) {
+        if (isLoading) return
+        setLoading(true)
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.cdr_reclaim)
+            .setMessage(R.string.cdr_reclaim_running)
+            .setCancelable(false)
+            .show()
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) { CdrImages.reclaim(this@ImageChooserActivity, file.absolutePath) }
+            dialog.dismiss()
+            setLoading(false)
+            val message = CdrActions.reclaimMessage(this@ImageChooserActivity, result)
+            if (result.success) {
+                loadImages()
+                Snackbar.make(binding.root, message, Snackbar.LENGTH_LONG).show()
+            } else {
+                showOperationError(getString(R.string.cdr_reclaim), message)
+            }
+        }
+    }
+
     private fun loadImages() {
         lifecycleScope.launch(Dispatchers.IO) {
             // 统一从 /sdcard/PhoneStick 目录枚举镜像。
@@ -396,9 +435,57 @@ class ImageChooserActivity : AppCompatActivity() {
 
     private fun handleImportedUri(uri: Uri) {
         setLoading(true)
+        lifecycleScope.launch {
+            val context = this@ImageChooserActivity
+            val (source, name) = withContext(Dispatchers.IO) {
+                val path = UriPathResolver.getRealPathFromUri(context, uri, allowCopy = false)
+                    .takeUnless { it.isBlank() || it.startsWith("content://") }
+                val pathName = path?.let { File(it).name }.orEmpty()
+                val displayName = UriPathResolver.displayName(context, uri).orEmpty()
+                val name = when {
+                    CdrImages.isSidecar(pathName) || CdrImages.isImage(pathName) -> pathName
+                    else -> displayName
+                }
+                path to name
+            }
+            setLoading(false)
+            when {
+                CdrImages.isSidecar(name) -> showImportError(getString(R.string.cdr_sidecar_import_error))
+                CdrImages.isImage(name) -> {
+                    val rawSource = source?.let(ImageStore::toRawPath)
+                    if (rawSource == "${ImageStore.RAW_DIR}/$name") {
+                        importCdr(uri, source, name)
+                    } else {
+                        MaterialAlertDialogBuilder(context)
+                            .setTitle(R.string.cdr_import_title)
+                            .setMessage(getString(R.string.cdr_import_summary, name))
+                            .setPositiveButton(R.string.cdr_import_confirm) { _, _ -> importCdr(uri, source, name) }
+                            .setNegativeButton(R.string.cancel, null)
+                            .show()
+                    }
+                }
+                else -> importLegacyImage(uri, source)
+            }
+        }
+    }
+
+    private fun importCdr(uri: Uri, source: String?, name: String) {
+        setLoading(true)
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) { CdrImages.importImage(this@ImageChooserActivity, uri, source, name) }
+            setLoading(false)
+            if (result.success) {
+                selectAndReturnFile(ImageStore.toUserPath("${ImageStore.RAW_DIR}/$name"))
+            } else {
+                showImportError(result.message)
+            }
+        }
+    }
+
+    private fun importLegacyImage(uri: Uri, source: String?) {
+        setLoading(true)
         lifecycleScope.launch(Dispatchers.IO) {
-            // 解析出用户选的源文件路径
-            val resolvedPath = UriPathResolver.getRealPathFromUri(this@ImageChooserActivity, uri)
+            val resolvedPath = source ?: UriPathResolver.getRealPathFromUri(this@ImageChooserActivity, uri)
 
             // 关键改动：不再对源路径做"能不能读"的校验就放弃，
             // 而是统一复制到 /sdcard/PhoneStick/（media_rw_data_file）。
@@ -436,9 +523,11 @@ class ImageChooserActivity : AppCompatActivity() {
         }
     }
 
-    private fun showImportError(msg: String) {
+    private fun showImportError(msg: String) = showOperationError("导入失败", msg)
+
+    private fun showOperationError(title: String, msg: String) {
         MaterialAlertDialogBuilder(this)
-            .setTitle("导入失败")
+            .setTitle(title)
             .setMessage(msg)
             .setPositiveButton(android.R.string.ok, null)
             .show()
@@ -451,6 +540,7 @@ class ImageChooserActivity : AppCompatActivity() {
      */
     private fun importFromPath(srcPath: String): String? {
         val rawSrc = ImageStore.toRawPath(srcPath)
+        if (CdrImages.isImage(rawSrc) || CdrImages.isSidecar(rawSrc)) return null
         val name = File(srcPath).name.let {
             if (isValidImageExtension(File(it).extension)) it else "$it.img"
         }
@@ -506,6 +596,7 @@ class ImageChooserActivity : AppCompatActivity() {
         var name = Uri.decode(uri.toString()).substringAfterLast('/').substringAfterLast("%3F").substringAfterLast('?')
         if (name.contains(':')) name = name.substringAfterLast(':')
         if (name.isBlank()) name = "imported_${System.currentTimeMillis()}.img"
+        if (CdrImages.isImage(name) || CdrImages.isSidecar(name)) return null
         if (!isValidImageExtension(File(name).extension)) name = "$name.img"
 
         val dstPath = "${ImageStore.RAW_DIR}/$name"
@@ -622,6 +713,24 @@ class ImageChooserActivity : AppCompatActivity() {
         }
 
         val dialogBinding = DialogCreateImageBinding.inflate(layoutInflater)
+        dialogBinding.chipGroupFs.setOnCheckedStateChangeListener { _, checkedIds ->
+            val optical = R.id.chipFsCdr in checkedIds
+            val currentName = dialogBinding.etImageName.text.toString()
+            if (optical && currentName == "phonestick_drive.img") {
+                dialogBinding.etImageName.setText("phonestick_disc.cdr")
+            } else if (!optical && currentName == "phonestick_disc.cdr") {
+                dialogBinding.etImageName.setText("phonestick_drive.img")
+            }
+            dialogBinding.layoutImageSize.hint = getString(if (optical) R.string.cdr_capacity_hint else R.string.create_image_size_hint)
+            dialogBinding.chip512m.text = getString(R.string.create_image_preset_capacity, 512, if (optical) "MiB" else "MB")
+            val largeUnit = if (optical) "GiB" else "GB"
+            dialogBinding.chip1g.text = getString(R.string.create_image_preset_capacity, 1, largeUnit)
+            dialogBinding.chip2g.text = getString(R.string.create_image_preset_capacity, 2, largeUnit)
+            dialogBinding.chip4g.text = getString(R.string.create_image_preset_capacity, 4, largeUnit)
+            dialogBinding.chip8g.text = getString(R.string.create_image_preset_capacity, 8, largeUnit)
+            dialogBinding.switchFastAllocation.visibility = if (optical) View.GONE else View.VISIBLE
+            dialogBinding.tvSparseSummary.setText(if (optical) R.string.cdr_sparse_summary else R.string.create_image_sparse_summary)
+        }
 
         // Handle shortcut chip selection
         dialogBinding.chipGroupSize.setOnCheckedStateChangeListener { _, checkedIds ->
@@ -670,10 +779,22 @@ class ImageChooserActivity : AppCompatActivity() {
         dialog.getButton(DialogInterface.BUTTON_POSITIVE)?.setOnClickListener {
             val name = dialogBinding.etImageName.text.toString().trim()
             val sizeStr = dialogBinding.etImageSizeMb.text.toString().trim()
-            val sizeMb = sizeStr.toLongOrNull() ?: 1024L
+            val optical = dialogBinding.chipGroupFs.checkedChipId == R.id.chipFsCdr
+            val parsedSize = sizeStr.toLongOrNull()
+            val sizeMb = parsedSize ?: 1024L
 
             if (name.isEmpty()) {
                 dialogBinding.etImageName.error = "名称不能为空"
+                return@setOnClickListener
+            }
+            if (optical && (parsedSize == null || parsedSize !in 1..CdrImages.MAX_MIB)) {
+                dialogBinding.etImageSizeMb.error = getString(R.string.cdr_invalid_capacity, CdrImages.MAX_MIB)
+                return@setOnClickListener
+            }
+            if ((optical && (!CdrImages.isValidName(name) || name.equals(".cdr", true))) ||
+                (!optical && CdrImages.isImage(name)) || CdrImages.isSidecar(name)
+            ) {
+                dialogBinding.etImageName.error = getString(R.string.cdr_invalid_image)
                 return@setOnClickListener
             }
 
@@ -690,8 +811,8 @@ class ImageChooserActivity : AppCompatActivity() {
             // Disable controls during creation
             dialogBinding.etImageName.isEnabled = false
             dialogBinding.etImageSizeMb.isEnabled = false
-            dialogBinding.chipGroupSize.isEnabled = false
-            dialogBinding.chipGroupFs.isEnabled = false
+            dialogBinding.chipGroupSize.children.forEach { it.isEnabled = false }
+            dialogBinding.chipGroupFs.children.forEach { it.isEnabled = false }
             dialogBinding.switchFastAllocation.isEnabled = false
             dialog.getButton(DialogInterface.BUTTON_POSITIVE)?.isEnabled = false
             dialog.getButton(DialogInterface.BUTTON_NEGATIVE)?.isEnabled = false
@@ -702,13 +823,29 @@ class ImageChooserActivity : AppCompatActivity() {
             dialogBinding.progressIndicatorDialog.progress = 0
             dialogBinding.tvProgressStatus.text = "正在初始化镜像创建…"
 
-            val cleanName = if (name.endsWith(".img", ignoreCase = true) || name.endsWith(".iso", ignoreCase = true)) {
-                name
-            } else {
-                "$name.img"
+            val cleanName = when {
+                optical && !CdrImages.isImage(name) -> "$name.cdr"
+                optical || name.endsWith(".img", true) || name.endsWith(".iso", true) -> name
+                else -> "$name.img"
             }
 
             showImageCreationNotification(cleanName, 0, 0, sizeMb)
+            if (optical) {
+                dialogBinding.progressIndicatorDialog.isIndeterminate = true
+                dialogBinding.tvProgressStatus.setText(R.string.cdr_create_progress)
+                lifecycleScope.launch {
+                    val result = withContext(Dispatchers.IO) { CdrImages.create(this@ImageChooserActivity, cleanName, sizeMb) }
+                    dialog.dismiss()
+                    if (result.success) {
+                        showImageCreationNotification(cleanName, 100, sizeMb, sizeMb, isDone = true)
+                        selectAndReturnFile(ImageStore.toUserPath("${ImageStore.RAW_DIR}/$cleanName"))
+                    } else {
+                        showImageCreationNotification(cleanName, 0, 0, sizeMb, isError = true, errorMsg = result.message)
+                        showOperationError("创建镜像失败", result.message)
+                    }
+                }
+                return@setOnClickListener
+            }
 
             // 目标目录改为 /data/media/0/PhoneStick（标签 media_rw_data_file）。
             // 原来的 filesDir 是 app_data_file，SELinux 不允许内核 gadget 线程
@@ -784,6 +921,7 @@ class ImageChooserActivity : AppCompatActivity() {
         binding.toolbar.menu.clear()
         binding.toolbar.inflateMenu(R.menu.menu_format)
         binding.toolbar.setOnMenuItemClickListener { item ->
+            if (isLoading) return@setOnMenuItemClickListener false
             val selected = adapter.checkedFiles.toList()
             when (item.itemId) {
                 R.id.action_confirm_format -> {
@@ -813,9 +951,12 @@ class ImageChooserActivity : AppCompatActivity() {
 
     private fun confirmBatchDelete(selectedFiles: List<File>) {
         val count = selectedFiles.size
+        val opticalNote = if (selectedFiles.any { CdrImages.isImage(it.name) }) {
+            "\n\n" + getString(R.string.cdr_delete_batch_confirm)
+        } else ""
         MaterialAlertDialogBuilder(this)
             .setTitle("删除 $count 个镜像")
-            .setMessage("确定要删除选中的 $count 个镜像文件吗？此操作不可撤销。")
+            .setMessage("确定要删除选中的 $count 个镜像文件吗？此操作不可撤销。$opticalNote")
             .setPositiveButton("删除") { _, _ ->
                 executeBatchDelete(selectedFiles)
             }
@@ -824,27 +965,42 @@ class ImageChooserActivity : AppCompatActivity() {
     }
 
     private fun executeBatchDelete(selectedFiles: List<File>) {
+        if (isLoading) return
         setLoading(true)
+        val selectedPath = ImageStore.toRawPath(currentlySelectedPath)
         lifecycleScope.launch(Dispatchers.IO) {
-            val mountStatus = UsbGadgetController.getMountStatus()
-            val mountedPath = if (mountStatus.isMounted) mountStatus.currentFile else ""
+            val context = this@ImageChooserActivity
+            val mountStatus = UsbGadgetController.getMountStatus(context)
+            val mountedPath = if (mountStatus.isMounted && !mountStatus.isRewritableCd) mountStatus.currentFile else ""
+            val deleted = mutableListOf<File>()
+            val errors = mutableListOf<String>()
 
             for (file in selectedFiles) {
-                if (file.absolutePath == mountedPath || file.absolutePath == currentlySelectedPath) {
-                    UsbGadgetController.unmountImage(this@ImageChooserActivity)
-                    if (currentlySelectedPath == file.absolutePath) {
-                        currentlySelectedPath = ""
-                    }
+                if (CdrImages.isImage(file.name)) {
+                    val result = CdrImages.delete(context, file.absolutePath)
+                    if (result.success) deleted += file else errors += "${file.name}：${result.message}"
+                    continue
+                }
+                if (file.absolutePath == mountedPath || (mountedPath.isNotEmpty() && file.absolutePath == selectedPath)) {
+                    UsbGadgetController.unmountImage(context)
                 }
                 val e = file.absolutePath.replace("'", "'\\''")
-                com.topjohnwu.superuser.Shell.cmd("rm -f '$e'").exec()
+                val result = com.topjohnwu.superuser.Shell.cmd("rm -f '$e'").exec()
+                if (result.isSuccess) deleted += file else errors += file.name
             }
 
             withContext(Dispatchers.Main) {
                 setLoading(false)
-                exitFormatSelectionMode()
+                if (deleted.any { it.absolutePath == ImageStore.toRawPath(currentlySelectedPath) }) {
+                    currentlySelectedPath = ""
+                }
+                if (isFormatSelectionMode) exitFormatSelectionMode()
                 loadImages()
-                Snackbar.make(binding.root, "已删除 ${selectedFiles.size} 个镜像文件", Snackbar.LENGTH_SHORT).show()
+                if (errors.isEmpty()) {
+                    Snackbar.make(binding.root, "已删除 ${deleted.size} 个镜像文件", Snackbar.LENGTH_SHORT).show()
+                } else {
+                    showOperationError("删除镜像", errors.joinToString("\n\n"))
+                }
             }
         }
     }
@@ -857,79 +1013,94 @@ class ImageChooserActivity : AppCompatActivity() {
 
         binding.toolbar.title = getString(R.string.title_activity_image_chooser)
         binding.toolbar.setNavigationIcon(R.drawable.ic_arrow_back_vector)
-        binding.toolbar.setNavigationOnClickListener { finishWithResult() }
+        binding.toolbar.setNavigationOnClickListener { if (!isLoading) finishWithResult() }
         binding.toolbar.menu.clear()
     }
 
     private fun showFormatSelectionDialog(selectedFiles: List<File>) {
+        val optical = selectedFiles.filter { CdrImages.isImage(it.name) }
+        if (optical.size == selectedFiles.size) {
+            CdrActions.confirmErase(this, optical) { executeBatchFormatting(selectedFiles, null) }
+            return
+        }
+
         val formats = arrayOf("FAT32", "ext4", "exFAT")
         var selectedFormatIndex = 0
-
         MaterialAlertDialogBuilder(this)
             .setTitle("选择文件系统格式")
-            .setSingleChoiceItems(formats, 0) { _, which ->
-                selectedFormatIndex = which
-            }
-            .setPositiveButton("格式化（${selectedFiles.size} 个文件）") { _, _ ->
+            .setSingleChoiceItems(formats, 0) { _, which -> selectedFormatIndex = which }
+            .setPositiveButton(if (optical.isEmpty()) "格式化（${selectedFiles.size} 个文件）" else getString(R.string.cdr_batch_format_erase)) { _, _ ->
                 val format = formats[selectedFormatIndex]
-                executeBatchFormatting(selectedFiles, format)
+                if (optical.isEmpty()) {
+                    executeBatchFormatting(selectedFiles, format)
+                } else {
+                    MaterialAlertDialogBuilder(this)
+                        .setTitle(R.string.cdr_batch_format_erase)
+                        .setMessage(getString(R.string.cdr_batch_mixed_confirm, optical.joinToString("\n") { it.name }))
+                        .setPositiveButton(R.string.cdr_batch_format_erase) { _, _ -> executeBatchFormatting(selectedFiles, format) }
+                        .setNegativeButton(R.string.cancel, null)
+                        .show()
+                }
             }
             .setNegativeButton(R.string.cancel, null)
             .show()
     }
 
-    private fun executeBatchFormatting(selectedFiles: List<File>, format: String) {
+    private fun executeBatchFormatting(selectedFiles: List<File>, format: String?) {
+        if (isLoading) return
         setLoading(true)
         val errors = mutableListOf<String>()
         var progressSnackbar: Snackbar? = null
+        var erased = 0
+        var formatted = 0
+        val selectedPath = ImageStore.toRawPath(currentlySelectedPath)
 
         lifecycleScope.launch(Dispatchers.IO) {
-            // 格式化会就地重写 MBR/分区头，镜像若正被 LUN 挂给主机会两端并发写同一文件，
-            // 主机侧文件系统直接损坏。删除、释放空间都有这道前置检查，格式化不能漏。
-            val mountStatus = UsbGadgetController.getMountStatus()
+            val context = this@ImageChooserActivity
             for ((index, file) in selectedFiles.withIndex()) {
+                val optical = CdrImages.isImage(file.name)
                 withContext(Dispatchers.Main) {
                     progressSnackbar?.dismiss()
-                    progressSnackbar = Snackbar.make(
-                        binding.root,
-                        "Formatting ${index + 1}/${selectedFiles.size}: ${file.name}...",
-                        Snackbar.LENGTH_INDEFINITE
-                    )
-                    progressSnackbar?.show()
+                    val message = if (optical) getString(R.string.cdr_erase_running)
+                    else "正在格式化 ${index + 1}/${selectedFiles.size}：${file.name}…"
+                    progressSnackbar = Snackbar.make(binding.root, message, Snackbar.LENGTH_INDEFINITE).also { it.show() }
                 }
 
-                val raw = ImageStore.toRawPath(file.absolutePath)
-                val mounted = mountStatus.isMounted && (
-                    ImageStore.toRawPath(mountStatus.currentFile) == raw ||
-                        (currentlySelectedPath.isNotEmpty() && ImageStore.toRawPath(currentlySelectedPath) == raw)
-                    )
-                if (mounted) {
-                    errors.add("${file.name}: ${getString(R.string.image_format_unmount_first)}")
+                if (optical) {
+                    val result = CdrImages.erase(context, file.absolutePath)
+                    if (result.success) erased++ else errors += "${file.name}：${result.message}"
                     continue
                 }
 
-                val (success, message) = suspendFormatImage(file, format)
-                if (!success) {
-                    errors.add("${file.name}: $message")
+                val status = UsbGadgetController.getMountStatus(context)
+                val raw = ImageStore.toRawPath(file.absolutePath)
+                val mounted = status.isMounted && !status.isRewritableCd &&
+                    (ImageStore.toRawPath(status.currentFile) == raw || selectedPath == raw)
+                if (mounted) {
+                    errors += "${file.name}：${getString(R.string.image_format_unmount_first)}"
+                    continue
                 }
+
+                val (success, message) = suspendFormatImage(file, checkNotNull(format))
+                if (success) formatted++ else errors += "${file.name}：$message"
             }
 
             withContext(Dispatchers.Main) {
                 progressSnackbar?.dismiss()
                 setLoading(false)
-                exitFormatSelectionMode()
+                if (isFormatSelectionMode) exitFormatSelectionMode()
                 loadImages()
-
-                if (errors.isEmpty()) {
-                    MaterialAlertDialogBuilder(this@ImageChooserActivity)
-                        .setTitle("格式化完成")
-                        .setMessage("已成功将 ${selectedFiles.size} 个文件格式化为 $format。")
-                        .setPositiveButton(android.R.string.ok, null)
-                        .show()
+                if (errors.isNotEmpty()) {
+                    showOperationError("镜像处理结果", getString(R.string.cdr_batch_done, formatted, erased) + "\n\n" + errors.joinToString("\n\n"))
                 } else {
-                    MaterialAlertDialogBuilder(this@ImageChooserActivity)
-                        .setTitle("格式化命令错误")
-                        .setMessage("已完成，但存在错误：\n\n" + errors.joinToString("\n\n"))
+                    val message = when {
+                        format == null && erased == 1 -> getString(R.string.cdr_erase_done)
+                        erased == 0 -> "已成功将 $formatted 个文件格式化为 $format。"
+                        else -> getString(R.string.cdr_batch_done, formatted, erased)
+                    }
+                    MaterialAlertDialogBuilder(context)
+                        .setTitle(if (format == null) getString(R.string.cdr_erase) else "格式化完成")
+                        .setMessage(message)
                         .setPositiveButton(android.R.string.ok, null)
                         .show()
                 }
@@ -947,10 +1118,14 @@ class ImageChooserActivity : AppCompatActivity() {
         }
 
     private fun setLoading(isLoading: Boolean) {
+        this.isLoading = isLoading
         binding.progressIndicator.visibility = if (isLoading) View.VISIBLE else View.GONE
+        binding.fabMain.isEnabled = !isLoading
+        binding.recyclerView.suppressLayout(isLoading)
     }
 
     private fun selectAndReturnFile(path: String, autoMount: Boolean = false) {
+        if (isLoading) return
         val result = Intent().apply {
             putExtra("path", path)
             putExtra("auto_mount", autoMount)

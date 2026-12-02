@@ -26,16 +26,64 @@
     <string name="create_image_name_hint">镜像名称（例如 boot.img）</string>
     <string name="create_image_size_hint">容量（MB，例如 512、1024、4096）</string>
     <string name="create_image_confirm">创建镜像</string>
+    <string name="create_image_format_label">镜像类型与文件系统</string>
+    <string name="create_image_preset_capacity">%1$d %2$s</string>
+    <string name="create_image_sparse_summary">瞬间创建。文件只占用实际写入的数据，电脑端仍显示完整容量。取消勾选则预先占满整个容量。</string>
     <string name="cancel">取消</string>
 
     <!-- 稀疏镜像空间回收 -->
     <string name="image_reclaim_space">释放未使用空间</string>
+    <string name="image_rename_invalid">请输入有效的磁盘镜像名称。</string>
     <string name="image_reclaim_running">正在整理镜像…</string>
     <string name="image_reclaim_unmount_first">请先卸载 U 盘再整理镜像</string>
     <string name="image_format_unmount_first">镜像正挂载给电脑，请先卸载 U 盘再格式化</string>
     <string name="image_reclaim_none">该镜像没有可释放的空间</string>
     <string name="image_reclaim_done">已释放 %1$s，现占用 %2$s</string>
     <string name="image_reclaim_failed">整理失败：%1$s</string>
+
+    <!-- 可擦写光盘 -->
+    <string name="cdr_type">可擦写光盘（.cdr）</string>
+    <string name="cdr_create_progress">正在创建稀疏光盘镜像…</string>
+    <string name="cdr_capacity_hint">容量（MiB）</string>
+    <string name="cdr_sparse_summary">初始为空白光盘，存储占用随写入增长。</string>
+    <string name="cdr_invalid_capacity">请输入 1 至 %1$d 之间的整数容量（MiB）</string>
+    <string name="cdr_invalid_image">光盘镜像路径或名称无效，或文件已不存在。</string>
+    <string name="cdr_root_required">请先授予 Root 权限。</string>
+    <string name="cdr_name_conflict">同名的光盘镜像或刻录状态文件已存在。</string>
+    <string name="cdr_asset_failed">准备光盘组件 %1$s 失败。</string>
+    <string name="cdr_command_failed">光盘命令退出码为 %1$d。</string>
+    <string name="cdr_operation_failed">光盘操作失败。</string>
+    <string name="cdr_status_check_failed">读取光盘挂载状态失败：%1$s</string>
+    <string name="cdr_status_unknown">光盘挂载状态未知</string>
+    <string name="cdr_invalid_status_result">挂载脚本返回的光盘路径无效。</string>
+    <string name="cdr_status_mounted">已挂载可擦写光盘</string>
+    <string name="cdr_mounted_image">光盘镜像：%1$s</string>
+    <string name="cdr_mount_action">挂载光盘</string>
+    <string name="cdr_unmount_action">卸载光盘</string>
+    <string name="cdr_mount_done">已挂载可擦写光盘</string>
+    <string name="cdr_unmount_done">已卸载可擦写光盘</string>
+    <string name="cdr_unmount_first">请先卸载电脑正在使用的光盘，再进行此操作。</string>
+    <string name="cdr_other_mount_active">请先卸载当前挂载的 USB 镜像。</string>
+    <string name="cdr_settings_summary">此镜像将作为可擦写光驱提供给电脑。</string>
+    <string name="cdr_browse_on_host">可擦写光盘请挂载到电脑后浏览。</string>
+    <string name="cdr_erase">擦除光盘</string>
+    <string name="cdr_erase_confirm">擦除会清空以下光盘的内容与刻录状态，保留镜像文件及容量。此操作不可撤销。\n\n%1$s</string>
+    <string name="cdr_erase_running">正在擦除光盘…</string>
+    <string name="cdr_erase_done">光盘已擦除</string>
+    <string name="cdr_reclaim">释放光盘空间</string>
+    <string name="cdr_reclaim_running">正在释放 UDF 中已删除文件占用的空间…</string>
+    <string name="cdr_invalid_reclaim_result">回收工具返回的字节数无效。</string>
+    <string name="cdr_use_reclaim">请从「释放光盘空间」整理可擦写光盘。</string>
+    <string name="cdr_sidecar_import_error">刻录状态文件须与同名 .cdr 一起使用，请选择光盘镜像。</string>
+    <string name="cdr_import_title">导入光盘镜像</string>
+    <string name="cdr_import_summary">将复制 %1$s 的镜像内容，刻录状态会根据镜像内容重新推断。若需保留原光盘的刻录会话，请将 .cdr 与匹配的 .cdr.meta 一起复制到 PhoneStick 目录，再从列表选择。</string>
+    <string name="cdr_import_confirm">导入</string>
+    <string name="cdr_import_bad_size">光盘镜像的大小须为 2048 字节的整数倍，并在支持的容量范围内。</string>
+    <string name="cdr_delete_confirm">确定删除“%1$s”及其刻录状态文件吗？此操作不可撤销。</string>
+    <string name="cdr_delete_batch_confirm">这也会删除所选光盘对应的刻录状态文件。</string>
+    <string name="cdr_batch_mixed_confirm">格式化选中的磁盘，并擦除以下光盘的内容与刻录状态。此操作不可撤销。\n\n%1$s</string>
+    <string name="cdr_batch_format_erase">格式化并擦除</string>
+    <string name="cdr_batch_done">已格式化 %1$d 个磁盘镜像，已擦除 %2$d 张光盘。</string>
 
     <!-- 镜像内文件浏览 -->
     <string name="browse_files">浏览文件</string>
