@@ -1,0 +1,52 @@
+# 推送 v* 标签即触发：构建 release APK → 创建 GitHub Release → 上传 APK。
+# 用仓库自带的 GITHUB_TOKEN（contents: write），不需要个人 token。
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: 构建 release APK
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease --console=plain
+
+      - name: 记录 APK 信息
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          ls -l "$APK"
+          sha256sum "$APK"
+          AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | tail -1)
+          "$AAPT" dump badging "$APK" | head -1
+
+      - name: 创建 Release 并上传 APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          APK=app/build/outputs/apk/release/app-release.apk
+          NAME="PhoneStick-${TAG#v}-cn.apk"
+          SHA=$(sha256sum "$APK" | awk '{print $1}')
+          NOTES="docs/release-notes/${TAG}.md"
+          TMP=$(mktemp)
+          if [ -f "$NOTES" ]; then cat "$NOTES" > "$TMP"; else printf '## PhoneStick %s\n\n自动构建产物。\n' "${TAG#v}" > "$TMP"; fi
+          printf '\nAPK SHA-256：`%s`\n' "$SHA" >> "$TMP"
+          gh release create "$TAG" "$APK#$NAME" \
+            --title "PhoneStick ${TAG#v}" \
+            --notes-file "$TMP" \
+            --verify-tag
