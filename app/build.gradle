@@ -11,8 +11,8 @@ android {
         applicationId "mingww64.phonestick"
         minSdk 24
         targetSdk 34
-        versionCode 28
-        versionName "2.5.0"
+        versionCode 29
+        versionName "2.5.1"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -1,6 +1,6 @@
-# PhoneStick 2.5.0 开发交接
+# PhoneStick 2.5.1 开发交接
 
-当前源码版本为 **2.5.0**，`versionCode` 为 **28**。应用保留 USB U 盘、只读 CD-ROM、稀疏镜像、文件浏览和磁盘空间回收，并新增 USB CD-RW、稀疏 `.cdr` 镜像、光盘擦除及 UDF 空间回收。
+当前源码版本为 **2.5.1**，`versionCode` 为 **29**。应用保留 USB U 盘、只读 CD-ROM、稀疏镜像、文件浏览和磁盘空间回收，并新增 USB CD-RW、稀疏 `.cdr` 镜像、光盘擦除及 UDF 空间回收。
 
 ## 2.5.0 真机验证
 
@@ -32,6 +32,6 @@
 
 MI 6 的 2.4.5 回归确认，vendor 的 `/config` 上应进入 gadget 目录后使用相对路径建立配置链接，绝对路径曾返回 `EPERM`。一加 15 的 HAL 路径在该轮实测需要开启 USB 调试，关闭时会回退 MTP。诊断这些 ROM 时先看现场 gadget、配置链接和 UDC。完整的早期记录可通过 `git log -p -- docs/handoff.md` 查看。
 
-## 2.4.6 冷启动闪屏（2026-12-04，来自下游 fork）
+## 2.4.6 冷启动闪屏（2026-12-04，来自下游 fork，作者：Jinmax2）
 
 `targetSdk 34` 下 Android 12+ 会用 `android:icon` 画系统 splash，与 `SplashActivity` 首帧是两套视觉，冷启动会闪一下。现引入 `androidx.core:core-splashscreen:1.0.1`：`Theme.PhoneStick.Splash`（parent `Theme.SplashScreen`）把系统 splash 的图标与底色同启动页统一（`ic_splash_logo` 为同款 SD 卡矢量，颜色取 `@color/md_theme_primary`，随夜间模式解析）；`SplashActivity.installSplashScreen()` 必须早于 `setContentView`（它会同步应用 `postSplashScreenTheme`），再用 `setKeepOnScreenCondition { !rootChecked }` 挂到 Root 检测结束，正常路径不再出现第二个启动画面；无 Root 时先切 Root Guard 再放行首帧。验证：小米 12S（Android 16 / HyperOS）release 包逐帧对比，日夜模式一致，APK +18KB。

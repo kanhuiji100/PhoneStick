@@ -1,6 +1,6 @@
 # PhoneStick
 
-PhoneStick 可以把已取得 Root 权限的 Android 手机变成 **USB U 盘、只读 CD-ROM 光驱或可擦写 CD-RW 光驱**。这是 [mingww64/PhoneStick](https://github.com/mingww64/PhoneStick) 的中文分支，当前版本为 **2.5.0**（versionCode 28）。
+PhoneStick 可以把已取得 Root 权限的 Android 手机变成 **USB U 盘、只读 CD-ROM 光驱或可擦写 CD-RW 光驱**。这是 [mingww64/PhoneStick](https://github.com/mingww64/PhoneStick) 的中文分支，当前版本为 **2.5.1**（versionCode 29）。
 
 <p align="center">
   <img src="docs/img/screenshot_main.png" width="320" alt="PhoneStick 主界面">
@@ -9,7 +9,7 @@ PhoneStick 可以把已取得 Root 权限的 Android 手机变成 **USB U 盘、
 
 ## 下载与安装
 
-下载并安装 [`PhoneStick-2.5.0-cn.apk`](https://github.com/kanhuiji100/PhoneStick/releases/download/v2.5.0/PhoneStick-2.5.0-cn.apk)，也可以在电脑上运行 `adb install -r PhoneStick-2.5.0-cn.apk`。如果已安装的版本签名不同，请先备份镜像，再卸载旧版并安装新版。 [GitHub Release](https://github.com/kanhuiji100/PhoneStick/releases/tag/v2.5.0)
+下载并安装 [`PhoneStick-2.5.1-cn.apk`](https://github.com/kanhuiji100/PhoneStick/releases/download/v2.5.1/PhoneStick-2.5.1-cn.apk)，也可以在电脑上运行 `adb install -r PhoneStick-2.5.1-cn.apk`。如果已安装的版本签名不同，请先备份镜像，再卸载旧版并安装新版。 [GitHub Release](https://github.com/kanhuiji100/PhoneStick/releases/tag/v2.5.1)
 
 - 手机需为 ARM64，运行 Android 7.0 或更新版本，并能为 PhoneStick 授予 Root 权限（例如通过 Magisk、KernelSU 或 APatch）。
 - U 盘和 CD-ROM 需要内核提供 USB Mass Storage gadget（`f_mass_storage`）和可用的 ConfigFS gadget。CD-RW 需要 USB gadget ConfigFS 和 FunctionFS，实际可用性取决于手机内核和 ROM。
@@ -62,6 +62,10 @@ make -C native/cdrw test
 - [Windows U 盘使用与检查](docs/windows.md) · [常见故障](docs/troubleshooting.md)
 - [CD-RW 使用与兼容性](docs/cdrw.md) · [镜像内文件浏览与离线测试](docs/browse.md)
 - [镜像与空间回收设计](docs/design.md) · [原生工具](native/README.md) · [维护说明](docs/handoff.md)
+
+## 致谢
+
+冷启动闪屏修复（2.5.1）由 [Jinmax2/PhoneStick](https://github.com/Jinmax2/PhoneStick) 贡献，原作者：Jinmax2。
 
 ## 许可证
 
