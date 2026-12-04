@@ -32,6 +32,18 @@
     <!-- 浅色模式：只覆盖与 .Base 不同的项；夜间版本见 values-night/styles.xml -->
     <style name="Theme.PhoneStick" parent="Theme.PhoneStick.Base" />
 
+    <!-- 启动页专用主题（仅 SplashActivity 使用）：
+         让 Android 12+ 的系统 splash 直接用与 App 启动页相同的图标和背景，
+         消灭"系统默认桌面图标 → App 启动页"的视觉跳变；
+         Root 检测期间 splash 会被挂起（SplashActivity.setKeepOnScreenCondition），
+         检测完直接进主界面，正常路径不会闪出第二个画面。
+         postSplashScreenTheme 由 installSplashScreen() 同步应用。 -->
+    <style name="Theme.PhoneStick.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/md_theme_surface</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo</item>
+        <item name="postSplashScreenTheme">@style/Theme.PhoneStick</item>
+    </style>
+
     <!-- Material 3 Expressive Card Style with 24dp rounded corners -->
     <style name="Widget.PhoneStick.CardView" parent="Widget.Material3.CardView.Elevated">
         <item name="cardCornerRadius">24dp</item>

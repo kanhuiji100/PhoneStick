@@ -13,14 +13,13 @@
         android:orientation="vertical"
         android:padding="32dp">
 
-        <!-- App Logo / Icon Header -->
+        <!-- App Logo / Icon Header（与系统 splash 同一图标资产，避免切换跳变） -->
         <ImageView
             android:id="@+id/ivAppIcon"
             android:layout_width="96dp"
             android:layout_height="96dp"
             android:contentDescription="@string/app_name"
-            app:srcCompat="@drawable/ic_sd_storage_vector"
-            app:tint="?attr/colorPrimary" />
+            app:srcCompat="@drawable/ic_splash_logo" />
 
         <TextView
             android:layout_width="wrap_content"
