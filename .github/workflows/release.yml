@@ -46,7 +46,14 @@ jobs:
           TMP=$(mktemp)
           if [ -f "$NOTES" ]; then cat "$NOTES" > "$TMP"; else printf '## PhoneStick %s\n\n自动构建产物。\n' "${TAG#v}" > "$TMP"; fi
           printf '\nAPK SHA-256：`%s`\n' "$SHA" >> "$TMP"
-          gh release create "$TAG" "$APK#$NAME" \
-            --title "PhoneStick ${TAG#v}" \
-            --notes-file "$TMP" \
-            --verify-tag
+          # gh release create 不会用 file#label 改写资产名，先按发布名复制一份
+          OUT="/tmp/$NAME"
+          cp "$APK" "$OUT"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$OUT" --clobber
+          else
+            gh release create "$TAG" "$OUT" \
+              --title "PhoneStick ${TAG#v}" \
+              --notes-file "$TMP" \
+              --verify-tag
+          fi
